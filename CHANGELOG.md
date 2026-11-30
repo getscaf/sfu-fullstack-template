@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.19.0](https://github.com/getscaf/sfu-fullstack-template/compare/v1.18.6...v1.19.0) (2026-11-30)
+
+### Features
+
+* **e2e:** verify generated projects on local Tilt ([#215](https://github.com/getscaf/sfu-fullstack-template/issues/215)) ([858fc48](https://github.com/getscaf/sfu-fullstack-template/commit/858fc48281b5794c3bb0293389a9784bf9e393fc))
+
 ## [1.18.6](https://github.com/getscaf/sfu-fullstack-template/compare/v1.18.5...v1.18.6) (2026-11-27)
 
 ### Bug Fixes
