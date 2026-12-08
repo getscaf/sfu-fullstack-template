@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.19.1](https://github.com/getscaf/sfu-fullstack-template/compare/v1.19.0...v1.19.1) (2026-12-08)
+
+### Dependencies
+
+* **deps:** update python pins ([#223](https://github.com/getscaf/sfu-fullstack-template/issues/223)) ([196ff38](https://github.com/getscaf/sfu-fullstack-template/commit/196ff388b6a2d5ee6dd8d56143010e68cb486abf))
+
+### Documentation
+
+* Adds doc to make sure docker is running ([#226](https://github.com/getscaf/sfu-fullstack-template/issues/226)) ([e32a4c8](https://github.com/getscaf/sfu-fullstack-template/commit/e32a4c82e25caa21b07c48dc5f639af456ac5114))
+
 ## [1.19.0](https://github.com/getscaf/sfu-fullstack-template/compare/v1.18.6...v1.19.0) (2026-11-30)
 
 ### Features
