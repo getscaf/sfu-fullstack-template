@@ -1,6 +1,7 @@
 import errno
 import io
 import os
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -366,6 +367,46 @@ class E2ERunnerTests(unittest.TestCase):
             self.assertFalse((destination / "about.png").exists())
             promote(report, ("about",), destination)
             self.assertEqual((destination / "about.png").read_bytes(), b"new about")
+
+    def test_interrupted_stage_disposal_is_safe_after_commit_or_rollback(self):
+        for rollback in (False, True):
+            with self.subTest(rollback=rollback), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                report = root / "run"
+                source = report / "screenshots"
+                destination = root / "docs"
+                source.mkdir(parents=True)
+                destination.mkdir()
+                for name in ("home.png", "about.png"):
+                    (source / name).write_bytes(b"new screenshot")
+                (destination / "home.png").write_bytes(b"previous screenshot")
+                replace = os.replace
+
+                def replace_file(src, dest):
+                    if rollback and src.name == "about.png":
+                        raise OSError("second replacement failed")
+                    replace(src, dest)
+
+                def interrupt_disposal(stage):
+                    (stage / "backup" / "home.png").unlink()
+                    raise KeyboardInterrupt
+
+                with (
+                    patch("template.e2e.evidence.os.replace", side_effect=replace_file),
+                    patch(
+                        "template.e2e.evidence.shutil.rmtree",
+                        side_effect=interrupt_disposal,
+                    ),
+                    self.assertRaises(KeyboardInterrupt),
+                ):
+                    promote(report, ("home", "about"), destination)
+
+                stages = list(destination.glob(".scaf-e2e-*"))
+                self.assertEqual(len(stages), 1)
+                self.assertTrue(stages[0].name.startswith(".scaf-e2e-discard-"))
+                shutil.rmtree(stages[0])
+                expected = b"previous screenshot" if rollback else b"new screenshot"
+                self.assertEqual((destination / "home.png").read_bytes(), expected)
 
     def test_cleanup_launch_error_prints_the_cluster_recovery_command(self):
         with redirect_stderr(io.StringIO()) as stderr:

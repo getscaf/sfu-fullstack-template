@@ -57,11 +57,15 @@ suite and applicable cleanup succeed. Inspect and commit the selected PNGs
 when attaching visual evidence to a PR.
 
 If a hard interruption leaves `docs/screenshots/.scaf-e2e-*`, make sure the
-runner has stopped. The staging directory’s `manifest.json` lists each
-destination that may have changed. Restore entries backed up under `backup/`
-and remove newly created destinations for entries without a backup. Remove the
-staging directory after recovery. A stage without a manifest was interrupted
-before replacements started.
+runner has stopped. Delete any `.scaf-e2e-discard-*` directory and leave the PNGs
+in place. The promotion or rollback finished before disposal started.
+
+For other `.scaf-e2e-*` directories, `manifest.json` lists each destination that
+may have changed. Restore entries backed up under `backup/` and remove newly
+created destinations for entries without a backup. Copy the backups so they
+remain available if recovery is interrupted. Once all destinations are
+restored, rename the staging directory with the `.scaf-e2e-discard-` prefix and
+delete it. A stage without a manifest was interrupted before replacements started.
 
 ## Reports
 

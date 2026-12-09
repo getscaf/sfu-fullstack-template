@@ -71,7 +71,7 @@ def promote(report, requested, destination):
         fcntl.flock(lock, fcntl.LOCK_EX)
         if any(destination.glob(".scaf-e2e-*")):
             raise PreflightError(
-                "Recover the interrupted screenshot promotion in docs/screenshots first."
+                "Follow the screenshot recovery instructions in docs/e2e/SETUP.md first."
             )
         staged_promotion(source, destination, names)
 
@@ -93,7 +93,9 @@ def staged_promotion(source, destination, names):
                 )
             if prior.is_file():
                 shutil.copy2(prior, backup / name)
-        (stage / "manifest.json").write_text(json.dumps(names), encoding="utf-8")
+        manifest = pending / "manifest.json"
+        manifest.write_text(json.dumps(names), encoding="utf-8")
+        os.replace(manifest, stage / manifest.name)
         for name in names:
             # Record intent before replacement so a handled signal cannot hide a change.
             changed.append(name)
@@ -116,4 +118,9 @@ def staged_promotion(source, destination, names):
         raise
     finally:
         if not preserve_stage:
-            shutil.rmtree(stage)
+            discarded = stage.with_name(
+                ".scaf-e2e-discard-" + stage.name.removeprefix(".scaf-e2e-")
+            )
+            # Keep the backups intact until the stage can only be discarded.
+            os.replace(stage, discarded)
+            shutil.rmtree(discarded)
