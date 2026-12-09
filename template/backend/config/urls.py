@@ -24,8 +24,18 @@ from .schema import schema
 
 {%- endif %}
 
+
+class HomePageView(TemplateView):
+    template_name = "pages/home.html"
+
+    def render_to_response(self, context, **response_kwargs):
+        response = super().render_to_response(context, **response_kwargs)
+        response.headers["X-Scaf-Page"] = "home"
+        return response
+
+
 urlpatterns = [
-    path("", TemplateView.as_view(template_name="pages/home.html"), name="home"),
+    path("", HomePageView.as_view(), name="home"),
     path(
         "about/", TemplateView.as_view(template_name="pages/about.html"), name="about"
     ),

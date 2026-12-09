@@ -211,11 +211,12 @@ class E2ERunnerTests(unittest.TestCase):
 
     def test_public_homepage_preflight_checks_the_generated_variant(self):
         next_data = '<script id="__NEXT_DATA__" type="application/json">%s</script>'
-        for nextjs, homepage in (
-            (True, next_data % '{"page":"/"}'),
+        for nextjs, homepage, headers in (
+            (True, next_data % '{"page":"/"}', {"content-type": "text/html"}),
             (
                 False,
-                "<p>Welcome to your brand-new <a>Scaf</a>-powered Django project!</p>",
+                '<p class="lead">Welcome to your brand-new <a>Scaf</a>-powered Django project!</p>',
+                {"content-type": "text/html", "x-scaf-page": "home"},
             ),
         ):
             project = Project(PROJECT.context, "default", nextjs, False, False)
@@ -237,7 +238,7 @@ class E2ERunnerTests(unittest.TestCase):
                 ):
                     public = types.SimpleNamespace(
                         status_code=200,
-                        headers={"content-type": "text/html"},
+                        headers=headers if ready else {"content-type": "text/html"},
                         text=body,
                     )
                     client.get.side_effect = [backend, public]

@@ -299,7 +299,7 @@ def starter_homepage(response, nextjs):
     if "text/html" not in response.headers.get("content-type", "").lower():
         return False
     if not nextjs:
-        return "<p>Welcome to your brand-new " in response.text
+        return response.headers.get("x-scaf-page") == "home"
     # The Next.js Home Page heading renders after the browser's GraphQL request.
     data = re.search(
         r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>',

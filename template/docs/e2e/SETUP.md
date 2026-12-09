@@ -20,6 +20,10 @@ waits for Django readiness and checks
 the configured homepage and Wagtail login before pytest. In local mode it
 also checks the enabled workloads and service endpoints.
 
+The Django home route returns `X-Scaf-Page: home` for the homepage check.
+Keep this header when changing the homepage template or serving it through
+a proxy.
+
 For remote mode set `E2E_BACKEND_URL` when Django uses a separate HTTPS origin.
 Set both `E2E_BASIC_AUTH_USERNAME` and `E2E_BASIC_AUTH_PASSWORD` from your secret
 manager when ingress requires Basic Auth. Each browser context scopes those
