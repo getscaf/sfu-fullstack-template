@@ -1,5 +1,6 @@
 import ast
 import itertools
+import json
 import shutil
 import subprocess
 import tempfile
@@ -35,6 +36,13 @@ class TemplateGenerationTests(unittest.TestCase):
                 self.assertEqual((project / "frontend").exists(), nextjs)
                 self.assertEqual((backend / "cms_demo/cms").exists(), wagtail)
                 self.assertEqual((project / "docs/wagtail.md").exists(), wagtail)
+                e2e = json.loads((project / "e2e/project.json").read_text())
+                self.assertEqual(e2e["context"], "kind-cms-demo")
+                self.assertEqual((e2e["nextjs"], e2e["wagtail"]), (nextjs, wagtail))
+                rules = (project / "AGENTS.md").read_text()
+                self.assertIn("End-to-end tests", rules)
+                skill = project / ".agents/skills/visual-evidence/SKILL.md"
+                self.assertIn("List each screenshot", skill.read_text())
                 requirements = (backend / "requirements/base.in").read_text()
                 self.assertEqual("wagtail" in requirements.splitlines(), wagtail)
                 self.assertEqual(

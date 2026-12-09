@@ -1,6 +1,9 @@
-"""Run the generated project's local Tilt verification in a disposable kind cluster."""
+"""Run browser verification against disposable, existing or remote deployments."""
 
+import argparse
+import json
 import os
+import shlex
 import shutil
 import signal
 import socket
@@ -9,8 +12,14 @@ import sys
 import tempfile
 import time
 from contextlib import ExitStack
+from importlib.metadata import version
 from pathlib import Path
+from secrets import token_urlsafe
 from uuid import uuid4
+
+from .evidence import parse_allowlist, promote
+from .preflight import check_http, check_workloads, kubectl, verify_kind, verify_tilt
+from .targets import FIXTURE_KEYS, PreflightError, Project, local_target, select_target
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORTS = ROOT / "e2e" / "reports"
@@ -54,8 +63,8 @@ def forward_ports():
         return ports
 
 
-def collect_diagnostics(report_dir, env):
-    kubectl = ["kubectl", "--context", env["SCAF_E2E_CONTEXT"], "--request-timeout=10s"]
+def collect_diagnostics(report_dir, env, project):
+    command = kubectl(project, env)
     with (report_dir / "diagnostics.log").open("w", encoding="utf-8") as log:
         for args in (
             ["get", "pods,services,persistentvolumeclaims", "-o", "wide"],
@@ -64,16 +73,13 @@ def collect_diagnostics(report_dir, env):
             ["logs", "statefulset/postgres", "--all-containers", "--tail=100"],
             ["logs", "deployment/frontend", "--all-containers", "--tail=100"],
         ):
-            if (
-                args[0:2] == ["logs", "deployment/frontend"]
-                and not (ROOT / "frontend" / "package.json").is_file()
-            ):
+            if args[0:2] == ["logs", "deployment/frontend"] and not project.nextjs:
                 continue
             log.write(f"\n$ kubectl {' '.join(args)}\n")
             log.flush()
             try:
                 subprocess.run(
-                    kubectl + args,
+                    command + args,
                     env=env,
                     stdout=log,
                     stderr=subprocess.STDOUT,
@@ -89,7 +95,13 @@ def verify(requirements):
     if missing:
         print(f"Missing required programs: {', '.join(missing)}", file=sys.stderr)
         return 1
-    for module in ("bs4", "httpx", "pytest", "pytest_jsonreport"):
+    for module in (
+        "httpx",
+        "playwright",
+        "pytest",
+        "pytest_jsonreport",
+        "pytest_playwright",
+    ):
         try:
             __import__(module)
         except ImportError as error:
@@ -99,6 +111,61 @@ def verify(requirements):
                 file=sys.stderr,
             )
             return 1
+    return subprocess.run(
+        [sys.executable, "-m", "e2e.run", "--check-browser"],
+        cwd=ROOT,
+        env=browser_environment(os.environ),
+        check=False,
+    ).returncode
+
+
+def browser_environment(env):
+    environment = dict(env)
+    nix_library_path = environment.get("SCAF_E2E_NIX_LIBRARY_PATH")
+    if nix_library_path:
+        inherited = environment.get("LD_LIBRARY_PATH")
+        environment["LD_LIBRARY_PATH"] = os.pathsep.join(
+            path for path in (nix_library_path, inherited) if path
+        )
+    return environment
+
+
+def verify_browser():
+    installed = version("playwright")
+    nix_version = os.environ.get("SCAF_E2E_NIX_PLAYWRIGHT_VERSION")
+    if nix_version and installed != nix_version:
+        print(
+            f"Python Playwright {installed} does not match Nix Chromium's "
+            f"Playwright {nix_version}. Run python3 -m pip install -r "
+            "e2e/requirements.txt in a fresh nix develop shell.",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        from playwright.sync_api import Error, sync_playwright
+    except ImportError as error:
+        print(
+            f"Could not import Playwright: {error}. Install dependencies with "
+            "python3 -m pip install -r e2e/requirements.txt.",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(timeout=15_000)
+            browser.close()
+    except (Error, OSError) as error:
+        print(f"Playwright Chromium could not launch: {error}", file=sys.stderr)
+        if nix_version:
+            remedy = "Re-enter nix develop to provision its pinned browser and Node."
+        elif sys.platform.startswith("linux"):
+            remedy = "Run python3 -m playwright install --with-deps chromium."
+        else:
+            remedy = "Run python3 -m playwright install chromium."
+        print(remedy, file=sys.stderr)
+        return 1
     return 0
 
 
@@ -123,15 +190,20 @@ def delete_cluster(cluster, report_dir, env):
     return status
 
 
-def run_suite():
+def report_directory():
+    REPORTS.mkdir(parents=True, exist_ok=True)
+    report = Path(tempfile.mkdtemp(prefix="run-", dir=REPORTS))
+    print(f"E2E reports: {report}", flush=True)
+    return report
+
+
+def run_suite(project, requested=()):
     if verify(("docker", "kind", "kubectl", "tilt")):
         return 1
 
-    REPORTS.mkdir(parents=True, exist_ok=True)
-    report_dir = Path(tempfile.mkdtemp(prefix="run-", dir=REPORTS))
+    report_dir = report_directory()
     cluster = f"scaf-e2e-{uuid4().hex[:12]}"
     backend_port, frontend_port = forward_ports()
-    print(f"E2E reports: {report_dir}", flush=True)
 
     with tempfile.TemporaryDirectory(prefix="scaf-e2e-") as temp_dir:
         kubeconfig = str(Path(temp_dir) / "kubeconfig")
@@ -143,6 +215,7 @@ def run_suite():
             "SCAF_E2E_FRONTEND_PORT": frontend_port,
             "SCAF_E2E_PYTHON": sys.executable,
             "SCAF_E2E_REPORT_DIR": str(report_dir),
+            "SCAF_E2E_CAPTURE_NAMES": ",".join(requested),
         }
         status = 1
         try:
@@ -172,53 +245,222 @@ def run_suite():
         finally:
             try:
                 if status and Path(kubeconfig).exists():
-                    collect_diagnostics(report_dir, env)
+                    collect_diagnostics(report_dir, env, project)
             finally:
                 cleanup = delete_cluster(cluster, report_dir, env)
                 status = status or cleanup
 
+    if not status:
+        promote(report_dir, requested, ROOT / "docs" / "screenshots")
     outcome = "failed" if status else "passed"
     print(f"E2E verification {outcome}. Reports: {report_dir}", flush=True)
     return status
 
 
-def run_tests(args):
-    import httpx
+def run_pytest(project, target, report_dir, env):
+    env = target.environment(project, env)
+    env["SCAF_E2E_REPORT_DIR"] = str(report_dir)
+    test_report = report_dir / "test-report.json"
+    status = 1
+    cleanup = None
+    try:
+        if project.wagtail and target.mode != "remote":
+            key = uuid4().hex[:24]
+            password = token_urlsafe()
+            email = f"scaf-e2e-{key}@example.test"
+            cleanup = fixture_command(project, env, "cleanup", key, email)
+            print(f"Wagtail fixture run key: {key}", flush=True)
+            fixture = run_fixture(
+                fixture_command(project, env, "seed", key, email), env, password
+            )
+            env.update(fixture)
 
-    report_dir = Path(os.environ["SCAF_E2E_REPORT_DIR"])
-    urls = [f"http://127.0.0.1:{os.environ['SCAF_E2E_BACKEND_PORT']}/readiness"]
-    if os.environ["SCAF_E2E_NEXTJS"] == "1":
-        urls.append(f"http://127.0.0.1:{os.environ['SCAF_E2E_FRONTEND_PORT']}/")
-    deadline = time.monotonic() + 120
-    statuses = {}
-    with httpx.Client(timeout=5, trust_env=False) as client:
-        while time.monotonic() < deadline:
-            for url in urls:
-                try:
-                    statuses[url] = client.get(url).status_code
-                except httpx.RequestError as error:
-                    statuses[url] = str(error)
-            if all(status == 200 for status in statuses.values()):
-                break
-            time.sleep(1)
-        else:
-            print(f"Services did not become healthy: {statuses}", file=sys.stderr)
-            return 1
+        status = run_logged(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-ra",
+                "--json-report",
+                "--tracing=retain-on-failure",
+                "--screenshot=only-on-failure",
+                f"--output={report_dir / 'playwright'}",
+                f"--json-report-file={test_report}",
+                str(ROOT / "e2e" / "tests"),
+            ],
+            report_dir / "pytest.log",
+            browser_environment(env),
+        )
+        if not status and target.strict_publish and not publish_passed(test_report):
+            raise PreflightError(
+                "Strict remote publish requires a passing Wagtail publish test."
+            )
+    finally:
+        if cleanup:
+            try:
+                run_fixture(cleanup, env)
+            except (PreflightError, KeyboardInterrupt):
+                status = status or 1
+                print(
+                    f"Fixture cleanup failed for {key}. After verifying the local kind "
+                    "context, retry "
+                    + shlex.join(
+                        [
+                            "kubectl",
+                            "--context",
+                            env["SCAF_E2E_CONTEXT"],
+                            "--namespace",
+                            project.namespace,
+                            *cleanup[cleanup.index("exec") :],
+                        ]
+                    ),
+                    file=sys.stderr,
+                )
+    return status
 
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "--json-report",
-            f"--json-report-file={report_dir / 'test-report.json'}",
-            *args,
-            str(ROOT / "e2e" / "tests"),
-        ],
-        cwd=ROOT,
-        check=False,
+
+def publish_passed(report):
+    try:
+        tests = json.loads(report.read_text(encoding="utf-8"))["tests"]
+    except (OSError, ValueError, KeyError):
+        return False
+    return any(
+        result["nodeid"]
+        .partition("[")[0]
+        .endswith("test_wagtail.py::test_editor_publishes_updated_intro")
+        and result["outcome"] == "passed"
+        for result in tests
     )
-    return result.returncode
+
+
+def fixture_command(project, env, operation, key, email):
+    interactive = ["-i"] if operation == "seed" else []
+    return kubectl(project, env, request_timeout="25s") + [
+        "exec",
+        *interactive,
+        "deployment/backend",
+        "-c",
+        "backend",
+        "--",
+        "python",
+        "manage.py",
+        f"scaf_e2e_{operation}",
+        "--run-key",
+        key,
+        "--email",
+        email,
+    ]
+
+
+def run_fixture(command, env, password=None):
+    for attempt in range(2):
+        try:
+            result = subprocess.run(
+                command,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                input=f"{password}\n" if password else None,
+                check=True,
+            )
+            break
+        except (OSError, subprocess.SubprocessError):
+            if attempt == 0:
+                time.sleep(1)
+                continue
+            action = "seed" if password else "clean up"
+            raise PreflightError(
+                f"Could not {action} the owned local Wagtail fixture. "
+                "Check the backend in Tilt and verify fixture ownership."
+            ) from None
+    if not password:
+        return {}
+    try:
+        fixture = json.loads(result.stdout.strip().splitlines()[-1])
+        fixture["PASSWORD"] = password
+        return {f"E2E_WAGTAIL_{key}": fixture[key] for key in FIXTURE_KEYS}
+    except (IndexError, KeyError, TypeError, ValueError):
+        raise PreflightError(
+            "The Wagtail seed command returned an invalid fixture."
+        ) from None
+
+
+def run_target(project, target, report_dir, temporary, env, context=None):
+    if context:
+        env, identity = verify_kind(project, context, env, temporary)
+        if target.mode == "existing":
+            verify_tilt(project, ROOT, env, identity)
+        check_workloads(project, env)
+    check_http(target, project, env)
+    return run_pytest(project, target, report_dir, env)
+
+
+def main(argv):
+    if argv == ["--check-browser"]:
+        return verify_browser()
+    project = Project.load()
+    env = dict(os.environ)
+    try:
+        if argv == ["--tilt-child"]:
+            context = env.get("SCAF_E2E_CONTEXT", "")
+            if not context.startswith("kind-scaf-e2e-") or not env.get("KUBECONFIG"):
+                raise PreflightError(
+                    "Use e2e/scripts/e2e-run.sh to provision the disposable cluster."
+                )
+            target = local_target(
+                project,
+                "disposable",
+                env["SCAF_E2E_BACKEND_PORT"],
+                env["SCAF_E2E_FRONTEND_PORT"],
+            )
+            with tempfile.TemporaryDirectory(prefix="scaf-e2e-target-") as directory:
+                return run_target(
+                    project,
+                    target,
+                    Path(env["SCAF_E2E_REPORT_DIR"]),
+                    Path(directory),
+                    env,
+                    context,
+                )
+
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument(
+            "--existing",
+            action="store_true",
+            help="use this project's running Tilt stack",
+        )
+        target = select_target(project, env, existing=parser.parse_args(argv).existing)
+        requested = parse_allowlist(env.get("E2E_SCREENSHOTS", ""))
+        if target.mode == "disposable":
+            return run_suite(project, requested)
+        required = (
+            ("docker", "kind", "kubectl", "tilt") if target.mode == "existing" else ()
+        )
+        if verify(required):
+            return 1
+        env["SCAF_E2E_CAPTURE_NAMES"] = ",".join(requested)
+        report = report_directory()
+        with tempfile.TemporaryDirectory(prefix="scaf-e2e-target-") as directory:
+            status = run_target(
+                project,
+                target,
+                report,
+                Path(directory),
+                env,
+                project.context if target.mode == "existing" else None,
+            )
+        if not status:
+            promote(report, requested, ROOT / "docs" / "screenshots")
+        return status
+    except PreflightError as error:
+        print(f"E2E preflight failed: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    except OSError as error:
+        print(f"E2E execution failed: {error}", file=sys.stderr)
+        return 1
 
 
 def interrupt(signum, frame):
@@ -227,6 +469,4 @@ def interrupt(signum, frame):
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, interrupt)
-    if sys.argv[1:2] == ["test"]:
-        sys.exit(run_tests(sys.argv[2:]))
-    sys.exit(run_suite())
+    sys.exit(main(sys.argv[1:]))

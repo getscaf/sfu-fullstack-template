@@ -1,23 +1,70 @@
-"""Smoke-test the pages provided by a fresh scaffold."""
+"""Exercise starter navigation and the real anonymous browser GraphQL exchange."""
 
-import json
+import warnings
 
-import pytest
-from bs4 import BeautifulSoup
+from e2e.evidence import capture_screen
+from playwright.sync_api import expect
 
 
-@pytest.mark.parametrize("route", ["/", "/about"])
-def test_starter_page(public_client, nextjs, route):
-    path = route if nextjs or route == "/" else route + "/"
-    response = public_client.get(path)
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("text/html")
-    html = BeautifulSoup(response.text, "html.parser")
+def test_starter_navigation(open_page, nextjs, public_url, backend_url):
+    page = open_page(public_url)
     if nextjs:
-        assert html.select_one("#__next") is not None
-        data = html.select_one("script#__NEXT_DATA__")
-        assert data is not None
-        assert json.loads(data.get_text())["page"] == route
+        # Dismiss this development notice through the UI so it cannot intercept
+        # navigation. A runtime-error overlay still fails the scenario.
+        version_notice = (
+            page.locator("nextjs-portal")
+            .get_by_role("dialog", name="Security Insight")
+            .get_by_role(
+                "heading", name="Upgrade Next.js to a safe version.", exact=True
+            )
+        )
+
+        def dismiss_version_notice():
+            warnings.warn(
+                "Next.js reported a development security insight. Check the installed version "
+                "against the Next.js security advisories.",
+                stacklevel=2,
+            )
+            page.keyboard.press("Escape")
+
+        page.add_locator_handler(version_notice, dismiss_version_notice, times=1)
+        with page.expect_response(
+            lambda response: (
+                response.url == f"{backend_url}/graphql/"
+                and response.request.method == "POST"
+                and (response.request.post_data_json or {}).get("operationName") == "Me"
+            ),
+            timeout=30_000,
+        ) as request:
+            assert page.goto(f"{public_url}/").ok
+        assert request.value.status == 200
+        assert "User is not logged in." in {
+            error["message"] for error in request.value.json().get("errors", [])
+        }
     else:
-        assert html.select_one("nav a[href='/about/']") is not None
-        assert "Welcome to your brand-new" in html.get_text(" ", strip=True)
+        assert page.goto(f"{public_url}/").ok
+    expect(page).to_have_url(f"{public_url}/")
+    assert_starter_content(page, nextjs, "Home Page")
+    capture_screen(page, "home")
+
+    about_path = "/about" if nextjs else "/about/"
+    about_url = f"{public_url}{about_path}"
+    page.get_by_role("navigation").get_by_role("link", name="About", exact=True).click()
+    expect(page).to_have_url(about_url)
+    assert_starter_content(page, nextjs, "About Page")
+    capture_screen(page, "about")
+
+    assert page.goto(about_url).ok
+    expect(page).to_have_url(about_url)
+    assert_starter_content(page, nextjs, "About Page")
+
+
+def assert_starter_content(page, nextjs, heading):
+    if nextjs:
+        expect(page.get_by_role("heading", name=heading, exact=True)).to_be_visible(
+            timeout=15_000
+        )
+    else:
+        expect(
+            page.get_by_text("Welcome to your brand-new", exact=False)
+        ).to_be_visible()

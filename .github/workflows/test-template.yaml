@@ -109,6 +109,7 @@ jobs:
       - name: Install kind
         shell: bash
         run: |
+          echo "KUBECONFIG=${RUNNER_TEMP}/scaf-template-kubeconfig" >> "$GITHUB_ENV"
           curl -Lo ./kind https://kind.sigs.k8s.io/dl/v0.20.0/kind-linux-amd64
           chmod +x ./kind
           sudo mv ./kind /usr/local/bin/kind
@@ -163,16 +164,23 @@ jobs:
           curl -fsSL https://raw.githubusercontent.com/tilt-dev/tilt/master/scripts/install.sh | bash
           tilt version
 
-      - name: Run local Tilt E2E verification
+      - name: Install browser E2E dependencies
         working-directory: test-project
         run: |
           python -m pip install -r e2e/requirements.txt
-          bash e2e/scripts/e2e-run.sh
+          python -m playwright install --with-deps chromium
 
-      - name: Run development Tilt CI
+      - name: Verify Playwright failure artifacts
         if: matrix.nextjs && matrix.wagtail
+        run: python -m unittest tests.test_e2e_failure_artifacts
+
+      - name: Run E2E on the development Tilt stack
         working-directory: test-project
-        run: tilt ci
+        run: bash ../.github/scripts/test-existing-tilt-e2e.sh
+
+      - name: Run E2E in disposable kind
+        working-directory: test-project
+        run: bash e2e/scripts/e2e-run.sh
 
       - name: Upload Tilt E2E reports
         if: always()

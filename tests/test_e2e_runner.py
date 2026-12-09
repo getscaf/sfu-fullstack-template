@@ -1,15 +1,78 @@
+import errno
 import io
 import os
+import socket
+import subprocess
 import tempfile
+import types
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from template.e2e import run as e2e
+from template.e2e.evidence import parse_allowlist, promote
+from template.e2e.preflight import check_workloads, live_forward, localhost_addresses
+from template.e2e.targets import PreflightError, Project, select_target
+
+PROJECT = Project("kind-cms-demo", "default", True, True, False)
 
 
 class E2ERunnerTests(unittest.TestCase):
+    def test_matching_playwright_launches_and_closes(self):
+        api = types.SimpleNamespace(Error=RuntimeError, sync_playwright=MagicMock())
+        browser_type = api.sync_playwright.return_value.__enter__.return_value.chromium
+        with (
+            patch.dict("sys.modules", {"playwright.sync_api": api}),
+            patch.dict(os.environ, {"SCAF_E2E_NIX_PLAYWRIGHT_VERSION": "1.60.0"}),
+            patch.object(e2e, "version", return_value="1.60.0"),
+        ):
+            self.assertEqual(e2e.verify_browser(), 0)
+        browser_type.launch.assert_called_once_with(timeout=15_000)
+        browser_type.launch.return_value.close.assert_called_once_with()
+
+    def test_missing_browser_reports_platform_remedy(self):
+        api = types.SimpleNamespace(Error=RuntimeError, sync_playwright=MagicMock())
+        browser_type = api.sync_playwright.return_value.__enter__.return_value.chromium
+        browser_type.launch.side_effect = api.Error("Executable doesn't exist")
+        for system, nix, hint in (
+            ("linux", "", "playwright install --with-deps chromium"),
+            ("darwin", "", "playwright install chromium"),
+            ("linux", "1.60.0", "Re-enter nix develop"),
+        ):
+            with (
+                self.subTest(system=system, nix=nix),
+                patch.dict("sys.modules", {"playwright.sync_api": api}),
+                patch.dict(os.environ, {"SCAF_E2E_NIX_PLAYWRIGHT_VERSION": nix}),
+                patch.object(e2e, "version", return_value="1.60.0"),
+                patch.object(e2e.sys, "platform", system),
+                redirect_stderr(io.StringIO()) as stderr,
+            ):
+                self.assertEqual(e2e.verify_browser(), 1)
+                self.assertIn("Executable doesn't exist", stderr.getvalue())
+                self.assertIn(hint, stderr.getvalue())
+
+    def test_browser_library_path_is_scoped_to_browser_subprocesses(self):
+        shell = {"SCAF_E2E_NIX_LIBRARY_PATH": "/nix/cxx", "LD_LIBRARY_PATH": "/host"}
+        self.assertEqual(
+            e2e.browser_environment(shell)["LD_LIBRARY_PATH"], "/nix/cxx:/host"
+        )
+        self.assertEqual(shell["LD_LIBRARY_PATH"], "/host")
+
+    def test_mismatched_nix_browser_reports_both_versions_and_remedy(self):
+        with (
+            patch.dict(os.environ, {"SCAF_E2E_NIX_PLAYWRIGHT_VERSION": "1.60.0"}),
+            patch.object(e2e, "version", return_value="1.59.0"),
+            redirect_stderr(io.StringIO()) as stderr,
+        ):
+            self.assertEqual(e2e.verify_browser(), 1)
+
+        self.assertIn(
+            "Python Playwright 1.59.0 does not match Nix Chromium's Playwright 1.60.0",
+            stderr.getvalue(),
+        )
+        self.assertIn("pip install -r e2e/requirements.txt", stderr.getvalue())
+
     def run_with_tilt_result(self, tilt_result, cleanup_result=0):
         with tempfile.TemporaryDirectory() as tmp:
             reports = Path(tmp)
@@ -31,7 +94,7 @@ class E2ERunnerTests(unittest.TestCase):
                 patch.object(e2e, "collect_diagnostics") as diagnostics,
                 patch.dict(os.environ, {"KUBECONFIG": "/existing/development-config"}),
             ):
-                result = e2e.run_suite()
+                result = e2e.run_suite(PROJECT)
 
             create, tilt, cleanup = (call.args for call in run.call_args_list)
             cluster = create[0][4]
@@ -65,6 +128,244 @@ class E2ERunnerTests(unittest.TestCase):
         self.assertRegex(
             stderr.getvalue(), r"kind delete cluster --name scaf-e2e-[a-f0-9]+"
         )
+
+    def test_modes_and_remote_input_validation(self):
+        self.assertEqual(select_target(PROJECT, {}).mode, "disposable")
+        self.assertEqual(
+            select_target(PROJECT, {}, existing=True).public, "http://localhost:3000"
+        )
+        target = select_target(
+            PROJECT,
+            {
+                "E2E_BASE_URL": "https://example.test:443/",
+                "E2E_BACKEND_URL": "https://api.example.test:8443",
+            },
+        )
+        self.assertEqual(
+            (target.mode, target.public, target.backend),
+            ("remote", "https://example.test", "https://api.example.test:8443"),
+        )
+        for env in (
+            {"E2E_BACKEND_URL": "https://example.test"},
+            {"E2E_BASE_URL": "http://example.test"},
+            {"E2E_BASE_URL": "https://user:secret@example.test"},
+            {"E2E_BASE_URL": "https://example.test/path"},
+            {
+                "E2E_BASE_URL": "https://example.test",
+                "E2E_BASIC_AUTH_PASSWORD": "secret",
+            },
+            {
+                "E2E_BASE_URL": "https://example.test",
+                "E2E_REQUIRE_WAGTAIL_PUBLISH": "1",
+            },
+        ):
+            with self.subTest(env=env), self.assertRaises(PreflightError) as failure:
+                select_target(PROJECT, env)
+            self.assertNotIn("secret", str(failure.exception))
+
+    def test_remote_mode_never_runs_kubernetes_checks(self):
+        target = select_target(PROJECT, {"E2E_BASE_URL": "https://example.test"})
+        with (
+            patch.object(e2e, "verify_kind") as verify_kind,
+            patch.object(e2e, "check_workloads") as workloads,
+            patch.object(e2e, "verify_tilt") as tilt,
+            patch.object(e2e, "check_http"),
+            patch.object(e2e, "run_pytest", return_value=0),
+        ):
+            self.assertEqual(
+                e2e.run_target(PROJECT, target, Path("/reports"), Path("/verify"), {}),
+                0,
+            )
+        verify_kind.assert_not_called()
+        workloads.assert_not_called()
+        tilt.assert_not_called()
+
+    def test_wrong_cluster_stops_before_workloads_and_fixtures(self):
+        target = select_target(PROJECT, {}, existing=True)
+        with (
+            patch.object(
+                e2e, "verify_kind", side_effect=PreflightError("wrong cluster")
+            ),
+            patch.object(e2e, "check_workloads") as workloads,
+            patch.object(e2e, "run_pytest") as pytest,
+            self.assertRaises(PreflightError),
+        ):
+            e2e.run_target(
+                PROJECT, target, Path("/reports"), Path("/verify"), {}, PROJECT.context
+            )
+        workloads.assert_not_called()
+        pytest.assert_not_called()
+
+    def test_workload_selection_includes_optional_celery(self):
+        self.assertNotIn("deployment/celery", PROJECT.workloads)
+        self.assertIn(
+            "deployment/celery",
+            Project(PROJECT.context, "default", False, True, True).workloads,
+        )
+
+    def test_existing_forward_requires_confirmed_ready_pod_and_listener(self):
+        forward = {
+            "spec": {
+                "podName": "backend-verified",
+                "namespace": "",
+                "cluster": "default",
+            },
+            "status": {
+                "forwardStatuses": [
+                    {
+                        "localPort": 8000,
+                        "containerPort": 8000,
+                        "startedAt": "timestamp",
+                        "addresses": ["127.0.0.1", "::1"],
+                    }
+                ]
+            },
+        }
+        addresses = {"127.0.0.1", "::1"}
+        self.assertTrue(
+            live_forward(forward, {"backend-verified"}, 8000, "default", addresses)
+        )
+        self.assertFalse(
+            live_forward(forward, {"another-pod"}, 8000, "default", addresses)
+        )
+        status = forward["status"]["forwardStatuses"][0]
+        status["addresses"] = ["127.0.0.1"]
+        self.assertFalse(
+            live_forward(forward, {"backend-verified"}, 8000, "default", addresses)
+        )
+        self.assertTrue(
+            live_forward(forward, {"backend-verified"}, 8000, "default", {"127.0.0.1"})
+        )
+        forward["status"]["forwardStatuses"][0]["error"] = "address already in use"
+        self.assertFalse(
+            live_forward(forward, {"backend-verified"}, 8000, "default", {"127.0.0.1"})
+        )
+
+    def test_ipv4_only_host_ignores_an_unavailable_ipv6_loopback(self):
+        def new_socket(family, _type):
+            listener = MagicMock()
+            if family == socket.AF_INET6:
+                listener.__enter__.return_value.bind.side_effect = OSError(
+                    errno.EADDRNOTAVAIL, "IPv6 loopback disabled"
+                )
+            return listener
+
+        with (
+            patch(
+                "template.e2e.preflight.socket.getaddrinfo",
+                return_value=[
+                    (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", 0)),
+                    (socket.AF_INET6, socket.SOCK_STREAM, 0, "", ("::1", 0, 0, 0)),
+                ],
+            ),
+            patch("template.e2e.preflight.socket.socket", side_effect=new_socket),
+        ):
+            self.assertEqual(localhost_addresses(), {"127.0.0.1"})
+
+    def test_missing_workload_is_reported_by_name(self):
+        present = []
+        for workload in set(PROJECT.workloads) - {"deployment/redis"}:
+            kind, name = workload.split("/")
+            present.append(
+                {
+                    "kind": kind,
+                    "metadata": {"name": name, "generation": 1},
+                    "spec": {"replicas": 1},
+                    "status": {"observedGeneration": 1, "readyReplicas": 1},
+                }
+            )
+        env = {
+            "KUBECONFIG": "/verified/kubeconfig",
+            "SCAF_E2E_CONTEXT": PROJECT.context,
+        }
+        with (
+            patch(
+                "template.e2e.preflight.command_json", return_value={"items": present}
+            ) as query,
+            self.assertRaisesRegex(
+                PreflightError, r"workloads to be ready: deployment/redis"
+            ),
+        ):
+            check_workloads(PROJECT, env)
+        query.assert_called_once()
+        self.assertIn("--ignore-not-found", query.call_args.args[0])
+
+    def test_strict_publish_requires_a_passing_browser_result(self):
+        env = {
+            "E2E_BASE_URL": "https://example.test",
+            "E2E_REQUIRE_WAGTAIL_PUBLISH": "1",
+            "E2E_WAGTAIL_USERNAME": "editor",
+            "E2E_WAGTAIL_PASSWORD": "secret",
+            "E2E_WAGTAIL_EDIT_PATH": "/cms/pages/123/edit/",
+            "E2E_WAGTAIL_PUBLIC_PATH": "/content/fixture/",
+            "E2E_WAGTAIL_FIXTURE_MARKER": "Original fixture intro",
+        }
+        self.assertTrue(select_target(PROJECT, env).strict_publish)
+        for overrides in (
+            {"E2E_WAGTAIL_EDIT_PATH": "//another.test/cms/pages/123/edit/"},
+            {"E2E_SCREENSHOTS": "home"},
+        ):
+            with self.subTest(overrides=overrides), self.assertRaises(PreflightError):
+                select_target(PROJECT, {**env, **overrides})
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "report.json"
+            for outcome in ("passed", "skipped", "failed"):
+                report.write_text(
+                    '{"tests":[{"nodeid":"test_wagtail.py::test_editor_publishes_updated_intro[chromium]",'
+                    f'"outcome":"{outcome}"}}]}}'
+                )
+                self.assertEqual(e2e.publish_passed(report), outcome == "passed")
+
+    def test_fixture_retry_reuses_the_same_run_command_and_input(self):
+        command = ["kubectl", "exec", "deployment/backend"]
+        output = (
+            '{"USERNAME":"editor","EDIT_PATH":"/cms/pages/5/edit/",'
+            '"PUBLIC_PATH":"/content/fixture/","FIXTURE_MARKER":"Original"}'
+        )
+        with (
+            patch.object(e2e.time, "sleep"),
+            patch.object(
+                e2e.subprocess,
+                "run",
+                side_effect=[
+                    subprocess.CalledProcessError(1, command),
+                    subprocess.CompletedProcess(command, 0, stdout=output),
+                ],
+            ) as run,
+        ):
+            fixture = e2e.run_fixture(command, {}, "synthetic-password")
+        self.assertEqual(run.call_args_list[0], run.call_args_list[1])
+        self.assertEqual(fixture["E2E_WAGTAIL_USERNAME"], "editor")
+
+    def test_screenshot_allowlist_and_rollback(self):
+        self.assertEqual(parse_allowlist(" home,about "), ("home", "about"))
+        for invalid in ("../home", "home,home", "Home", "home,"):
+            with self.subTest(invalid=invalid), self.assertRaises(PreflightError):
+                parse_allowlist(invalid)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report = root / "run"
+            source = report / "screenshots"
+            source.mkdir(parents=True)
+            destination = root / "docs"
+            destination.mkdir()
+            (source / "home.png").write_bytes(b"new home")
+            (source / "about.png").write_bytes(b"new about")
+            (destination / "home.png").write_bytes(b"old home")
+            original = os.replace
+
+            def fail_second(src, dest):
+                if src.name == "about.png":
+                    raise OSError("second replace failed")
+                original(src, dest)
+
+            with patch("template.e2e.evidence.os.replace", side_effect=fail_second):
+                with self.assertRaises(OSError):
+                    promote(report, ("home", "about"), destination)
+            self.assertEqual((destination / "home.png").read_bytes(), b"old home")
+            self.assertFalse((destination / "about.png").exists())
+            promote(report, ("about",), destination)
+            self.assertEqual((destination / "about.png").read_bytes(), b"new about")
 
     def test_cleanup_launch_error_prints_the_cluster_recovery_command(self):
         with redirect_stderr(io.StringIO()) as stderr:

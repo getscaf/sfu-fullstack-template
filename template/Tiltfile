@@ -33,9 +33,19 @@ docker_build(
 )
 {% endif %}
 
-k8s_yaml(
-    kustomize("./k8s/local/")
-)
+local_yaml = kustomize("./k8s/local/")
+{% if copier__create_nextjs_frontend %}
+if e2e_context:
+    objects = decode_yaml_stream(str(local_yaml))
+    for obj in objects:
+        if obj["kind"] == "Deployment" and obj["metadata"]["name"] == "frontend":
+            obj["spec"]["template"]["spec"]["containers"][0]["env"].append({
+                "name": "NEXT_PUBLIC_GRAPHQL_ENDPOINT",
+                "value": "http://127.0.0.1:%s/graphql/" % os.getenv("SCAF_E2E_BACKEND_PORT"),
+            })
+    local_yaml = encode_yaml_stream(objects)
+{% endif %}
+k8s_yaml(local_yaml)
 
 if e2e_context:
     docker_prune_settings(disable=True)
@@ -52,12 +62,8 @@ if e2e_context:
     {% endif %}
     local_resource(
         "e2e",
-        cmd=[os.getenv("SCAF_E2E_PYTHON"), "e2e/run.py", "test"],
+        cmd=[os.getenv("SCAF_E2E_PYTHON"), "-m", "e2e.run", "--tilt-child"],
         resource_deps=required_services,
-        env={
-            "SCAF_E2E_NEXTJS": "{{ '1' if copier__create_nextjs_frontend else '0' }}",
-            "SCAF_E2E_WAGTAIL": "{{ '1' if copier__use_wagtail else '0' }}",
-        },
     )
 else:
     syncback = load_dynamic("ext://syncback")["syncback"]

@@ -43,6 +43,20 @@ class TemplateWorkflowTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode == 0, outcome == "success")
 
+    def test_both_local_e2e_modes_run_for_the_entire_variant_matrix(self):
+        steps = self.jobs["test-template-variants"]["steps"]
+        existing = next(
+            step for step in steps if "test-existing-tilt-e2e.sh" in step.get("run", "")
+        )
+        disposable = next(
+            step
+            for step in steps
+            if "bash e2e/scripts/e2e-run.sh" in step.get("run", "")
+        )
+        self.assertNotIn("if", existing)
+        self.assertNotIn("if", disposable)
+        self.assertLess(steps.index(existing), steps.index(disposable))
+
 
 if __name__ == "__main__":
     unittest.main()

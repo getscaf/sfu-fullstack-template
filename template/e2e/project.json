@@ -1,0 +1,7 @@
+{
+  "context": {{ ("kind-" ~ copier__project_dash) | tojson }},
+  "namespace": "default",
+  "nextjs": {{ copier__create_nextjs_frontend | tojson }},
+  "wagtail": {{ copier__use_wagtail | tojson }},
+  "celery": {{ copier__use_celery | tojson }}
+}
