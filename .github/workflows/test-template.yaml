@@ -61,7 +61,8 @@ jobs:
         run: python -m django test cms_demo.utils.tests.test_storage --settings=config.settings.test
 
   test-template-variants:
-    runs-on: ubuntu-latest
+    # Playwright 1.60 ships Chromium for Ubuntu 24.04.
+    runs-on: ubuntu-24.04
     environment: dev
     timeout-minutes: 90
     needs: generation
