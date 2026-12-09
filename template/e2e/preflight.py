@@ -2,6 +2,7 @@
 
 import errno
 import json
+import re
 import socket
 import subprocess
 import time
@@ -294,6 +295,26 @@ print(json.dumps(failures))
         raise PreflightError(f"Wait for these services to answer in Tilt: {services}.")
 
 
+def starter_homepage(response, nextjs):
+    if "text/html" not in response.headers.get("content-type", "").lower():
+        return False
+    if not nextjs:
+        return "<p>Welcome to your brand-new " in response.text
+    # The Next.js Home Page heading renders after the browser's GraphQL request.
+    data = re.search(
+        r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>',
+        response.text,
+        flags=re.DOTALL,
+    )
+    if not data:
+        return False
+    try:
+        props = json.loads(data[1])
+    except ValueError:
+        return False
+    return isinstance(props, dict) and props.get("page") == "/"
+
+
 def check_http(target, project, env):
     import httpx
 
@@ -306,7 +327,7 @@ def check_http(target, project, env):
         (
             "public homepage",
             f"{target.public}/",
-            lambda r: "text/html" in r.headers.get("content-type", ""),
+            lambda r: starter_homepage(r, project.nextjs),
         ),
     ]
     if project.wagtail:

@@ -13,7 +13,12 @@ from unittest.mock import MagicMock, patch
 
 from template.e2e import run as e2e
 from template.e2e.evidence import parse_allowlist, promote
-from template.e2e.preflight import check_workloads, live_forward, localhost_addresses
+from template.e2e.preflight import (
+    check_http,
+    check_workloads,
+    live_forward,
+    localhost_addresses,
+)
 from template.e2e.targets import PreflightError, Project, select_target
 
 PROJECT = Project("kind-cms-demo", "default", True, True, False)
@@ -203,6 +208,44 @@ class E2ERunnerTests(unittest.TestCase):
             "deployment/celery",
             Project(PROJECT.context, "default", False, True, True).workloads,
         )
+
+    def test_public_homepage_preflight_checks_the_generated_variant(self):
+        next_data = '<script id="__NEXT_DATA__" type="application/json">%s</script>'
+        for nextjs, homepage in (
+            (True, next_data % '{"page":"/"}'),
+            (
+                False,
+                "<p>Welcome to your brand-new <a>Scaf</a>-powered Django project!</p>",
+            ),
+        ):
+            project = Project(PROJECT.context, "default", nextjs, False, False)
+            target = select_target(project, {"E2E_BASE_URL": "https://example.test"})
+            httpx = types.SimpleNamespace(Client=MagicMock(), RequestError=OSError)
+            client = httpx.Client.return_value.__enter__.return_value
+            backend = types.SimpleNamespace(status_code=200, text="OK")
+            pages = [
+                (homepage, True),
+                ("<html><h1>Sign in</h1><form></form></html>", False),
+            ]
+            if nextjs:
+                pages.append((next_data % '{"page":"/login"}', False))
+            for body, ready in pages:
+                with (
+                    self.subTest(nextjs=nextjs, body=body),
+                    patch.dict("sys.modules", {"httpx": httpx}),
+                    patch("template.e2e.preflight.time.monotonic", side_effect=[0, 15]),
+                ):
+                    public = types.SimpleNamespace(
+                        status_code=200,
+                        headers={"content-type": "text/html"},
+                        text=body,
+                    )
+                    client.get.side_effect = [backend, public]
+                    if ready:
+                        check_http(target, project, {})
+                    else:
+                        with self.assertRaisesRegex(PreflightError, "public homepage"):
+                            check_http(target, project, {})
 
     def test_existing_forward_requires_confirmed_ready_pod_and_listener(self):
         forward = {
