@@ -69,6 +69,31 @@ def redact(text):
     return text
 
 
+def redact_json(value):
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, dict):
+        return {key: redact_json(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [redact_json(item) for item in value]
+    return value
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_json_modifyreport(json_report):
+    # pytest-json-report reads captured streams and logs independently of report.sections.
+    for test in json_report.get("tests", ()):
+        for when in ("setup", "call", "teardown"):
+            stage = test.get(when, {})
+            for key in stage.keys() - {"duration", "outcome"}:
+                stage[key] = redact_json(stage[key])
+    for warning in json_report.get("warnings", ()):
+        warning["message"] = redact(warning["message"])
+    for collector in json_report.get("collectors", ()):
+        if "longrepr" in collector:
+            collector["longrepr"] = redact(collector["longrepr"])
+
+
 def snapshot_page(item):
     for page in reversed(item.stash.get(PAGES, [])):
         if page.is_closed():

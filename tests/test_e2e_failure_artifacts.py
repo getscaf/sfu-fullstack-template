@@ -1,5 +1,6 @@
 """Exercise the generated pytest hooks with real Chromium and synthetic failures."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -14,7 +15,9 @@ from template.e2e.run import browser_environment
 ROOT = Path(__file__).resolve().parents[1]
 SECRET = "synthetic-artifact-redaction-proof"
 CASES = """
+import logging
 import os
+import sys
 
 import pytest
 
@@ -22,7 +25,11 @@ import pytest
 def test_call(open_page):
     page = open_page("http://localhost")
     page.set_content("<h1>Call view</h1>")
-    pytest.fail(os.environ["E2E_WAGTAIL_PASSWORD"])
+    password = os.environ["E2E_WAGTAIL_PASSWORD"]
+    print(f"captured stdout {password}")
+    print(f"captured stderr {password}", file=sys.stderr)
+    logging.warning("captured log %s", password)
+    pytest.fail(password)
 
 
 @pytest.fixture
@@ -50,6 +57,10 @@ def test_teardown(broken_teardown):
 
 def test_no_browser():
     pytest.fail("intentional failure without a browser")
+
+
+def test_successful_capture():
+    print(os.environ["E2E_WAGTAIL_PASSWORD"])
 """
 
 
@@ -59,6 +70,7 @@ class FailureArtifactsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="scaf-e2e-failures-") as directory:
             root = Path(directory)
             reports = root / "reports"
+            json_report = reports / "test-report.json"
             shutil.copyfile(
                 ROOT / "template/e2e/tests/conftest.py", root / "conftest.py"
             )
@@ -79,6 +91,8 @@ class FailureArtifactsTests(unittest.TestCase):
                     "-m",
                     "pytest",
                     "-q",
+                    "--json-report",
+                    f"--json-report-file={json_report}",
                     "--tracing=retain-on-failure",
                     "--screenshot=only-on-failure",
                     f"--output={reports / 'playwright'}",
@@ -94,6 +108,20 @@ class FailureArtifactsTests(unittest.TestCase):
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 1, output)
             self.assertNotIn(SECRET, output)
+            json_text = json_report.read_text(encoding="utf-8")
+            self.assertFalse(SECRET in json_text, "Credential retained in JSON report")
+            tests = {
+                test["nodeid"].split("::")[-1]: test
+                for test in json.loads(json_text)["tests"]
+            }
+            call = tests["test_call[chromium]"]["call"]
+            self.assertEqual(call["outcome"], "failed")
+            self.assertIn("captured stdout [redacted]", call["stdout"])
+            self.assertIn("captured stderr [redacted]", call["stderr"])
+            self.assertIn("captured log [redacted]", json.dumps(call["log"]))
+            success = tests["test_successful_capture"]
+            self.assertEqual(success["outcome"], "passed")
+            self.assertIn("[redacted]", success["call"]["stdout"])
             for name, stage, context in (
                 ("call-chromium", "call", "Call view"),
                 ("setup-chromium", "setup", "Setup view"),
