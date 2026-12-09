@@ -263,25 +263,39 @@ class E2ERunnerTests(unittest.TestCase):
         ):
             self.assertEqual(localhost_addresses(), {"127.0.0.1"})
 
-    def test_missing_workload_is_reported_by_name(self):
-        present = []
-        for workload in set(PROJECT.workloads) - {"deployment/redis"}:
+    def ready_workloads(self):
+        workloads = {}
+        for workload in PROJECT.workloads:
             kind, name = workload.split("/")
-            present.append(
-                {
-                    "kind": kind,
-                    "metadata": {"name": name, "generation": 1},
-                    "spec": {"replicas": 1},
-                    "status": {"observedGeneration": 1, "readyReplicas": 1},
-                }
-            )
+            status = {
+                "observedGeneration": 2,
+                "replicas": 1,
+                "readyReplicas": 1,
+                "updatedReplicas": 1,
+            }
+            if kind == "deployment":
+                status["availableReplicas"] = 1
+            else:
+                status.update(currentRevision="v2", updateRevision="v2")
+            workloads[workload] = {
+                "kind": kind,
+                "metadata": {"name": name, "generation": 2},
+                "spec": {"replicas": 1},
+                "status": status,
+            }
+        return workloads
+
+    def test_missing_workload_is_reported_by_name(self):
+        workloads = self.ready_workloads()
+        del workloads["deployment/redis"]
         env = {
             "KUBECONFIG": "/verified/kubeconfig",
             "SCAF_E2E_CONTEXT": PROJECT.context,
         }
         with (
             patch(
-                "template.e2e.preflight.command_json", return_value={"items": present}
+                "template.e2e.preflight.command_json",
+                return_value={"items": list(workloads.values())},
             ) as query,
             self.assertRaisesRegex(
                 PreflightError, r"workloads to be ready: deployment/redis"
@@ -290,6 +304,39 @@ class E2ERunnerTests(unittest.TestCase):
             check_workloads(PROJECT, env)
         query.assert_called_once()
         self.assertIn("--ignore-not-found", query.call_args.args[0])
+
+    def test_workloads_require_a_complete_rollout_before_the_service_probe(self):
+        env = {
+            "KUBECONFIG": "/verified/kubeconfig",
+            "SCAF_E2E_CONTEXT": PROJECT.context,
+        }
+        workloads = self.ready_workloads()
+        with patch(
+            "template.e2e.preflight.command_json",
+            side_effect=[{"items": list(workloads.values())}, {}],
+        ) as query:
+            check_workloads(PROJECT, env)
+        self.assertIn("exec", query.call_args.args[0])
+
+        for workload, status in (
+            ("deployment/backend", {"updatedReplicas": 0}),
+            ("deployment/backend", {"replicas": 2, "readyReplicas": 2}),
+            ("deployment/backend", {"availableReplicas": 0}),
+            ("statefulset/postgres", {"currentRevision": "v1"}),
+            ("statefulset/postgres", {"updatedReplicas": 0}),
+        ):
+            workloads = self.ready_workloads()
+            workloads[workload]["status"].update(status)
+            with (
+                self.subTest(workload=workload, status=status),
+                patch(
+                    "template.e2e.preflight.command_json",
+                    side_effect=[{"items": list(workloads.values())}, {}],
+                ) as query,
+            ):
+                with self.assertRaisesRegex(PreflightError, workload):
+                    check_workloads(PROJECT, env)
+                query.assert_called_once()
 
     def test_strict_publish_requires_a_passing_browser_result(self):
         env = {

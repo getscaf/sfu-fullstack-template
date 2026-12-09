@@ -233,12 +233,22 @@ def check_workloads(project, env):
     for item in result.get("items", []):
         metadata, status = item["metadata"], item.get("status", {})
         desired = item["spec"].get("replicas", 1)
+        kind = item["kind"].lower()
         if (
             desired >= 1
             and status.get("observedGeneration") == metadata.get("generation")
-            and status.get("readyReplicas", 0) >= desired
+            and status.get("replicas") == desired
+            and status.get("updatedReplicas") == desired
+            and status.get("readyReplicas") == desired
         ):
-            ready.add(f"{item['kind'].lower()}/{metadata['name']}")
+            if kind == "deployment" and status.get("availableReplicas") == desired:
+                ready.add(f"{kind}/{metadata['name']}")
+            if (
+                kind == "statefulset"
+                and status.get("currentRevision")
+                and status["currentRevision"] == status.get("updateRevision")
+            ):
+                ready.add(f"{kind}/{metadata['name']}")
     if missing := set(workloads) - ready:
         raise PreflightError(
             f"Wait for these Tilt workloads to be ready: {', '.join(sorted(missing))}."
