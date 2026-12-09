@@ -4,8 +4,9 @@ import os
 from uuid import uuid4
 
 import pytest
-from e2e.evidence import capture_screen, requested_captures
 from playwright.sync_api import expect
+
+from e2e.evidence import capture_screen, requested_captures
 
 pytestmark = [
     pytest.mark.wagtail,

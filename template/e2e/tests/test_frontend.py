@@ -2,8 +2,9 @@
 
 import warnings
 
-from e2e.evidence import capture_screen
 from playwright.sync_api import expect
+
+from e2e.evidence import capture_screen
 
 
 def test_starter_navigation(open_page, nextjs, public_url, backend_url):

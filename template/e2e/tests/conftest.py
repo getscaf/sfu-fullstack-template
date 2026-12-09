@@ -6,8 +6,9 @@ from hashlib import sha256
 from pathlib import Path
 
 import pytest
-from e2e.targets import basic_credentials
 from playwright.sync_api import Error
+
+from e2e.targets import basic_credentials
 
 PAGES = pytest.StashKey[list]()
 SNAPSHOT = pytest.StashKey[str]()
