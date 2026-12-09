@@ -7,8 +7,8 @@ from wagtail.models import PageLogEntry, Site
 from ..e2e_fixtures import cleanup, seed
 
 
-@override_settings(DEBUG=True, SETTINGS_MODULE="config.settings.local")
 class E2EFixtureTests(TestCase):
+    @override_settings(DEBUG=True, SETTINGS_MODULE="config.settings.local")
     def test_cleanup_removes_fixture_history_and_preserves_other_page_history(self):
         root = Site.objects.get(is_default_site=True).root_page
         example = root.get_children().get(slug="example")
