@@ -23,8 +23,12 @@ if [[ -z "${VIRTUAL_ENV:-}" && -z "${SCAF_E2E_NO_VENV:-}" && -z "${CI:-}" ]]; th
     venv="$root/e2e/.venv"
     stamp="$venv/.scaf-e2e-requirements"
     base="$(python3 -c 'import sys; print(sys.base_prefix)')"
+    # The Nix shell puts its Python packages on PYTHONPATH. Clear it so pip
+    # installs every requirement into the venv and the pinned versions win.
+    unset PYTHONPATH
     expected="$(
         {
+            echo "venv-layout 2"
             echo "$base"
             echo "${IN_NIX_SHELL:+nix}"
             cat e2e/requirements.txt
