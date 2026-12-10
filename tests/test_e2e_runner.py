@@ -1,4 +1,5 @@
 import errno
+import importlib.util
 import io
 import os
 import shutil
@@ -550,6 +551,40 @@ class E2ERunnerTests(unittest.TestCase):
         self.assertEqual(
             e2e.parse_arguments(["--", "--headed", "-k", "output"])[1],
             ["--headed", "-k", "output"],
+        )
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("pytest_playwright"), "Install E2E browser dependencies"
+    )
+    def test_forwarded_pytest_arguments_select_only_e2e_scenarios(self):
+        def collected(extra):
+            with tempfile.TemporaryDirectory() as directory:
+                result = subprocess.run(
+                    e2e.pytest_command(Path(directory), extra)
+                    + ["--collect-only", "-qq", "-p", "no:cacheprovider"],
+                    cwd=e2e.E2E_DIR,
+                    env=e2e.browser_environment(
+                        {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+                    ),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return {
+                line.split("::")[0]
+                for line in result.stdout.splitlines()
+                if "::" in line
+            }
+
+        both = {"tests/test_frontend.py", "tests/test_wagtail.py"}
+        self.assertEqual(collected([]), both)
+        self.assertEqual(collected(["-k", "navigation"]), {"tests/test_frontend.py"})
+        self.assertEqual(
+            collected(["--ignore", "tests/test_wagtail.py"]), {"tests/test_frontend.py"}
+        )
+        self.assertEqual(
+            collected(["tests/test_frontend.py"]), {"tests/test_frontend.py"}
         )
 
     def test_disposable_run_forwards_pytest_arguments_to_the_tilt_child(self):

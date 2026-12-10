@@ -26,11 +26,11 @@ E2E_DIR = ROOT / "e2e"
 REPORTS = E2E_DIR / "reports"
 
 
-def run_logged(command, log_path, env):
+def run_logged(command, log_path, env, cwd=ROOT):
     with log_path.open("w", encoding="utf-8", buffering=1) as log:
         process = subprocess.Popen(
             command,
-            cwd=ROOT,
+            cwd=cwd,
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -275,12 +275,11 @@ def print_outcome(status, report_dir):
 
 
 def pytest_command(report_dir, extra=()):
-    extra = list(extra)
-    # Explicit test files or node IDs replace the default suite directory.
-    selected = any(
-        not arg.startswith("-") and (ROOT / arg.partition("::")[0]).exists()
-        for arg in extra
-    )
+    """Return the pytest command to run from E2E_DIR.
+
+    From there, pytest.ini's testpaths selects the suite when no test paths are
+    given, and test paths are relative to e2e/, like the node IDs pytest prints.
+    """
     return [
         sys.executable,
         "-m",
@@ -292,7 +291,6 @@ def pytest_command(report_dir, extra=()):
         f"--output={report_dir / 'playwright'}",
         f"--json-report-file={report_dir / 'test-report.json'}",
         *extra,
-        *([] if selected else [str(ROOT / "e2e" / "tests")]),
     ]
 
 
@@ -320,6 +318,7 @@ def run_pytest(project, target, report_dir, env):
             ),
             report_dir / "pytest.log",
             browser_environment(env),
+            cwd=E2E_DIR,
         )
         if not status and target.strict_publish and not publish_passed(test_report):
             raise PreflightError(

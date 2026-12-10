@@ -29,8 +29,12 @@ pytest, call the launcher directly. Arguments after `--` go to pytest:
 bash e2e/scripts/e2e-run.sh --existing             # require this project's running Tilt
 bash e2e/scripts/e2e-run.sh --disposable           # always use a fresh kind cluster
 bash e2e/scripts/e2e-run.sh -- -k navigation       # run matching scenarios only
-bash e2e/scripts/e2e-run.sh -- e2e/tests/test_frontend.py --headed
+bash e2e/scripts/e2e-run.sh -- tests/test_frontend.py --headed
 ```
+
+pytest runs from `e2e/`, so test paths are relative to that directory, like the
+node IDs pytest prints. The runner sets `--output`, `--basetemp`,
+`--json-report-file`, `--screenshot`, and `--tracing` itself and rejects them.
 
 Set `E2E_BASE_URL` to test a remote HTTPS deployment. See
 [Setup and troubleshooting](SETUP.md) for remote settings.
