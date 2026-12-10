@@ -11,15 +11,19 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
 
-if [[ -z "${IN_NIX_SHELL:-}" && -z "${SCAF_E2E_NO_NIX:-}" && -z "${CI:-}" ]] \
-    && command -v nix >/dev/null 2>&1; then
+if [[ -z "${IN_NIX_SHELL:-}" && -z "${SCAF_E2E_NO_NIX:-}" && -z "${CI:-}" \
+    && -z "${VIRTUAL_ENV:-}" ]] && command -v nix >/dev/null 2>&1; then
     echo "E2E: entering the project's Nix shell (the first run can take a few minutes)" >&2
     exec nix --extra-experimental-features "nix-command flakes" develop \
         --command bash "$root/e2e/scripts/e2e-run.sh" "$@"
 fi
 
 python=python3
-if [[ -z "${VIRTUAL_ENV:-}" && -z "${SCAF_E2E_NO_VENV:-}" && -z "${CI:-}" ]]; then
+if [[ -n "${VIRTUAL_ENV:-}" ]]; then
+    # Use the active environment's interpreter, not whichever python3 is first
+    # on PATH (a Nix shell puts its own Python ahead of the venv).
+    python="$VIRTUAL_ENV/bin/python"
+elif [[ -z "${SCAF_E2E_NO_VENV:-}" && -z "${CI:-}" ]]; then
     venv="$root/e2e/.venv"
     stamp="$venv/.scaf-e2e-requirements"
     base="$(python3 -c 'import sys; print(sys.base_prefix)')"

@@ -587,6 +587,40 @@ class E2ERunnerTests(unittest.TestCase):
             collected(["tests/test_frontend.py"]), {"tests/test_frontend.py"}
         )
 
+    def test_launcher_uses_an_active_virtual_environment_without_nix(self):
+        launcher = e2e.E2E_DIR / "scripts" / "e2e-run.sh"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            calls = root / "calls"
+            fake_bin = root / "bin"
+            venv_bin = root / "venv" / "bin"
+            for program, name in ((fake_bin, "nix"), (venv_bin, "python")):
+                program.mkdir(parents=True)
+                (program / name).write_text(
+                    f'#!/bin/sh\necho "{name} $*" >> "{calls}"\n'
+                )
+                (program / name).chmod(0o755)
+            tools = {
+                str(Path(shutil.which(name)).parent) for name in ("bash", "dirname")
+            }
+            env = {
+                "PATH": os.pathsep.join([str(fake_bin), *sorted(tools)]),
+                "HOME": directory,
+                "VIRTUAL_ENV": str(root / "venv"),
+            }
+            result = subprocess.run(
+                [shutil.which("bash"), str(launcher), "--", "-k", "navigation"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                calls.read_text().splitlines(),
+                ["python -m e2e.run -- -k navigation"],
+            )
+
     def test_disposable_run_forwards_pytest_arguments_to_the_tilt_child(self):
         _, _, tilt_env = self.run_with_tilt_result(
             0, pytest_args=["-k", "about"], return_tilt_env=True
