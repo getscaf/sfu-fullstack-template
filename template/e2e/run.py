@@ -19,7 +19,14 @@ from uuid import uuid4
 
 from .evidence import parse_allowlist, promote
 from .preflight import check_http, check_workloads, kubectl, verify_kind, verify_tilt
-from .targets import FIXTURE_KEYS, PreflightError, Project, local_target, select_target
+from .targets import (
+    FIXTURE_KEYS,
+    PreflightError,
+    Project,
+    local_target,
+    redact,
+    select_target,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 E2E_DIR = ROOT / "e2e"
@@ -41,6 +48,9 @@ def run_logged(command, log_path, env, cwd=ROOT):
         try:
             with process.stdout:
                 for line in process.stdout:
+                    # Live output (-s, --capture=tee-sys) bypasses the pytest
+                    # report hooks, so redact it before logging or printing.
+                    line = redact(line, env)
                     log.write(line)
                     print(line, end="", flush=True)
             return process.wait()

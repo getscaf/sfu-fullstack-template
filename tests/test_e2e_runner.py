@@ -6,6 +6,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import types
 import unittest
@@ -444,6 +445,20 @@ class E2ERunnerTests(unittest.TestCase):
                 self.assertEqual(status, expected)
                 if expected:
                     self.assertIn("no scenario ran", stderr.getvalue())
+
+    def test_logged_output_redacts_configured_credentials(self):
+        secret = "live-output-secret"
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "pytest.log"
+            with patch("sys.stdout", new_callable=io.StringIO) as stdout:
+                e2e.run_logged(
+                    [sys.executable, "-c", f"print('password {secret}')"],
+                    log,
+                    {**os.environ, "E2E_BASIC_AUTH_PASSWORD": secret},
+                )
+            for text in (stdout.getvalue(), log.read_text()):
+                self.assertIn("password [redacted]", text)
+                self.assertNotIn(secret, text)
 
     def test_fixture_retry_reuses_the_same_run_command_and_input(self):
         command = ["kubectl", "exec", "deployment/backend"]

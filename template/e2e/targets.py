@@ -14,6 +14,22 @@ class PreflightError(RuntimeError):
     """An actionable error that can be printed without exposing credentials."""
 
 
+SECRET_VARIABLES = (
+    "E2E_BASIC_AUTH_USERNAME",
+    "E2E_BASIC_AUTH_PASSWORD",
+    "E2E_WAGTAIL_USERNAME",
+    "E2E_WAGTAIL_PASSWORD",
+)
+
+
+def redact(text, env):
+    """Replace each configured credential in text."""
+    for name in SECRET_VARIABLES:
+        if secret := env.get(name):
+            text = text.replace(secret, "[redacted]")
+    return text
+
+
 @dataclass(frozen=True)
 class Project:
     context: str

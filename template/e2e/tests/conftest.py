@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Error
 
+from e2e import targets
 from e2e.targets import basic_credentials
 
 PAGES = pytest.StashKey[list]()
@@ -58,15 +59,7 @@ def open_page(new_context, request):
 
 
 def redact(text):
-    for name in (
-        "E2E_BASIC_AUTH_USERNAME",
-        "E2E_BASIC_AUTH_PASSWORD",
-        "E2E_WAGTAIL_USERNAME",
-        "E2E_WAGTAIL_PASSWORD",
-    ):
-        if secret := os.environ.get(name):
-            text = text.replace(secret, "[redacted]")
-    return text
+    return targets.redact(text, os.environ)
 
 
 def redact_json(value):
