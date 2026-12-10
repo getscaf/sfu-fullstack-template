@@ -149,10 +149,10 @@ manually. Update the Python `playwright` pin and the `nixpkgs-playwright`
 revision in `template/flake.nix` together. The revision must package the same
 Playwright version and Chromium revisions on Linux and macOS. Check both
 architectures when selecting a revision since browser availability varies.
-In a generated project, reinstall the Python requirements and verify
-`bash e2e/scripts/e2e-run.sh` in `nix develop`. Outside Nix, install the
-matching Chromium with `python3 -m playwright install chromium` before running
-the suite. The Test template workflow installs the pinned browser and its
+In a generated project, run `make e2e-test` with Nix installed. The launcher
+enters `nix develop` and reinstalls `e2e/.venv` because the requirements
+changed. Then run it again with `SCAF_E2E_NO_NIX=1`, which reinstalls
+`e2e/.venv` and downloads the matching Chromium through Playwright. The Test template workflow installs the pinned browser and its
 system dependencies and exercises the Next.js and Wagtail matrix.
 
 Run the updater regression tests and validate every Python configuration:

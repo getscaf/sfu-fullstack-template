@@ -1,22 +1,33 @@
 # E2E setup and troubleshooting
 
-Follow the [Quickstart](QUICKSTART.md) from the generated project’s root. Keep the
-Python virtual environment active. The first disposable run can take longer
-while kind and Tilt pull and build images.
+Follow the [Quickstart](QUICKSTART.md) from the generated project’s root.
+`make e2e-test` and `bash e2e/scripts/e2e-run.sh` prepare the Nix shell and
+`e2e/.venv` themselves. The launcher skips both when a virtual environment is
+already active or `CI` is set. Set `SCAF_E2E_NO_NIX=1` or `SCAF_E2E_NO_VENV=1`
+to skip only one of them.
 
 ## Targets and preflight
 
 | Invocation | Target |
 | --- | --- |
-| `bash e2e/scripts/e2e-run.sh` | Fresh kind cluster with an isolated kubeconfig and dynamically allocated loopback forwards |
+| `make e2e-test` or `bash e2e/scripts/e2e-run.sh` | This project’s Tilt when a Tilt UI answers on `TILT_PORT` (default 10350); otherwise a disposable kind cluster |
 | `bash e2e/scripts/e2e-run.sh --existing` | This project’s running Tilt stack, active project kind context, and standard 8000 and 3000 forwards |
+| `bash e2e/scripts/e2e-run.sh --disposable` | Fresh kind cluster with an isolated kubeconfig and dynamically allocated loopback forwards |
 | `E2E_BASE_URL=https://sandbox.example.test bash e2e/scripts/e2e-run.sh` | HTTPS sandbox or staging deployment |
 
-If the Tilt UI uses a custom port, set `TILT_PORT` for `--existing`. The runner
+The runner prints which local mode it chose. It never stops or restarts an
+existing Tilt session, and it never deletes a cluster it did not create.
+
+If the Tilt UI uses a custom port, set `TILT_PORT`. The runner
 checks Tilt’s project path, cluster connection, and active forwards against the
 live kind cluster. If the check fails, select the project’s kind context and
-start Tilt from that project with the default localhost binding. The runner
-waits for Django readiness and checks
+start Tilt from that project with the default localhost binding.
+
+A Tilt session started from another checkout, such as a sibling git worktree,
+fails this check. Do not stop that session to make room. Use `--disposable`
+instead, or set `TILT_PORT` to the port of this checkout's own Tilt.
+
+The runner waits for Django readiness and checks
 the configured homepage and Wagtail login before pytest. In local mode it
 also checks the enabled workloads and service endpoints.
 
@@ -51,7 +62,7 @@ anonymous browser context.
 ## Screenshots
 
 ```bash
-E2E_SCREENSHOTS=home,about bash e2e/scripts/e2e-run.sh --existing
+E2E_SCREENSHOTS=home,about make e2e-test
 ```
 
 The shipped capture names are `home`, `about`, and `wagtail-published` in
@@ -83,15 +94,48 @@ Each invocation prints its directory under `e2e/reports/`.
 | `failures/*/error-context.md` | Failure stage, assertion or action, and available visible page context |
 | `diagnostics.log` and `cleanup.log` | Disposable Kubernetes diagnostics and cluster deletion |
 
-Read `error-context.md` first. Open a retained trace locally with
-`python -m playwright show-trace path/to/trace.zip`. Keep remote traces and
+When a run fails, the runner prints the path of each failed test's
+`error-context.md`. Read it first, then the failure screenshot under
+`playwright/`. A person can open a retained trace with
+`e2e/.venv/bin/python -m playwright show-trace path/to/trace.zip`. That command
+opens a window and runs until it is closed, so coding agents read
+`error-context.md` and the screenshot instead. Keep remote traces and
 screenshots in restricted storage because they can contain session data.
 
 If Chromium is missing, follow the install command in the runner’s message.
-A Nix version mismatch requires a fresh `nix develop` session and reinstalling
-the Python E2E requirements. If cluster startup fails, check `docker info` and
+A Nix version mismatch usually means `e2e/.venv` was built in an older Nix
+shell. Delete `e2e/.venv` and run `make e2e-test` again. If cluster startup fails, check `docker info` and
 `kind.log`. Check `tilt.log` and `diagnostics.log` when a workload or endpoint
 fails readiness.
+
+## Writing scenarios
+
+Scenarios live in `e2e/tests/` and use pytest with
+[Playwright for Python](https://playwright.dev/python/docs/writing-tests).
+Keep each scenario to a whole flow a person goes through. Put edge cases and
+error branches in the backend or frontend unit tests.
+
+The fixtures in `e2e/tests/conftest.py` are:
+
+| Fixture | Use |
+| --- | --- |
+| `open_page(origin)` | Open a page in a new browser context. Pass `public_url` or `backend_url` so remote Basic Auth is scoped to that origin. Pages opened this way supply the visible text in `error-context.md`. |
+| `public_url` | The site visitors use: Next.js when enabled, otherwise Django |
+| `backend_url` | Django, including `/cms/` and `/graphql/` |
+| `nextjs` | `True` when the project has the Next.js frontend |
+
+Use `open_page` rather than pytest-playwright's `page` fixture, so failures
+keep page context. Assert with `expect(...)` on roles and visible text. Call
+`capture_screen(page, "name")` from `e2e.evidence` only after an assertion
+proves the screen is in the expected state. See the
+[visual-evidence skill](../../.agents/skills/visual-evidence/SKILL.md).
+
+A scenario that needs its own data must own it. Follow the Wagtail fixture in
+`backend/<project>/cms/e2e_fixtures.py`: give each run a unique key and an
+`@example.test` identity, refuse to run unless local `DEBUG` settings are
+active, change only records the run created, and register cleanup before
+seeding so it runs even when a test fails. Do not change existing data, and
+do not share identities between scenarios.
 
 ## Test data and cleanup
 

@@ -1,44 +1,49 @@
-# Local Tilt E2E verification
+# Browser E2E quickstart
 
-Start Docker and run the commands from the root of your generated project.
-
-## With Nix
-
-Enter `nix develop` first, then run:
+Start Docker, then run this command from the root of your generated project:
 
 ```bash
-python3 -m venv e2e/.venv
-source e2e/.venv/bin/activate
-python -m pip install -r e2e/requirements.txt
-bash e2e/scripts/e2e-run.sh
+make e2e-test
 ```
 
-The Nix shell provides the pinned Chromium.
+The command prepares everything it needs:
 
-## Without Nix
+- With Nix installed, it enters `nix develop`, which provides the pinned
+  Chromium. Without Nix, install kind, kubectl, Tilt, and the Python version in
+  `.python-version` first.
+- It creates `e2e/.venv` and installs `e2e/requirements.txt`. It reinstalls only
+  when that file or the base Python changes. Outside Nix, it also downloads
+  Playwright's Chromium.
+- If this project's Tilt is running, it tests that stack and leaves it running.
+  Otherwise it starts a disposable kind cluster and deletes it afterwards.
 
-Install kind, kubectl, Tilt, and the Python version in `.python-version`.
+The first run can take several minutes while Nix, pip, kind, and Tilt download
+and build. Each step is printed.
+
+## Options
+
+`make e2e-test` takes no options. To choose the target or pass options to
+pytest, call the launcher directly. Arguments after `--` go to pytest:
 
 ```bash
-python3 -m venv e2e/.venv
-source e2e/.venv/bin/activate
-python -m pip install -r e2e/requirements.txt
-if [ "$(uname -s)" = Linux ]; then
-    python -m playwright install --with-deps chromium
-else
-    python -m playwright install chromium
-fi
-bash e2e/scripts/e2e-run.sh
+bash e2e/scripts/e2e-run.sh --existing             # require this project's running Tilt
+bash e2e/scripts/e2e-run.sh --disposable           # always use a fresh kind cluster
+bash e2e/scripts/e2e-run.sh -- -k navigation       # run matching scenarios only
+bash e2e/scripts/e2e-run.sh -- e2e/tests/test_frontend.py --headed
 ```
+
+Set `E2E_BASE_URL` to test a remote HTTPS deployment. See
+[Setup and troubleshooting](SETUP.md) for remote settings.
 
 ## What the suite runs
 
-The default command starts a fresh kind cluster and runs the project's Tiltfile.
 Chromium opens Home, navigates to About, and opens About directly. In Wagtail
 projects, the suite also signs in to the CMS, publishes an edit to a run-owned
 page, and checks the result in a separate anonymous browser context.
 
-Add `--existing` to use this project's running Tilt stack. Set `E2E_BASE_URL`
-to use a remote HTTPS deployment. The runner prints the path to its reports
-under `e2e/reports/`. See [Setup and troubleshooting](SETUP.md) for remote
-settings, named screenshots, cleanup, and failure reports.
+## When a test fails
+
+The runner prints the path of each failed test's `error-context.md`. Read that
+file first. It has the failure, the failing step, and the visible page text. The
+screenshot and trace are under `playwright/` in the same report directory.
+See [Reports](SETUP.md#reports).

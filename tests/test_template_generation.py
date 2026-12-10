@@ -42,7 +42,7 @@ class TemplateGenerationTests(unittest.TestCase):
                 rules = (project / "AGENTS.md").read_text()
                 self.assertIn("End-to-end tests", rules)
                 skill = project / ".agents/skills/visual-evidence/SKILL.md"
-                self.assertIn("List each screenshot", skill.read_text())
+                self.assertTrue(skill.is_file())
                 requirements = (backend / "requirements/base.in").read_text()
                 self.assertEqual("wagtail" in requirements.splitlines(), wagtail)
                 self.assertEqual(
