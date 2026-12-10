@@ -74,6 +74,9 @@ def promote(report, requested, destination):
                 "Follow the screenshot recovery instructions in docs/e2e/SETUP.md first."
             )
         staged_promotion(source, destination, names)
+    print("Saved screenshots:", flush=True)
+    for name in names:
+        print(f"  {destination / name}", flush=True)
 
 
 def staged_promotion(source, destination, names):

@@ -114,7 +114,10 @@ def verify_tilt(project, root, env, identity):
         spec.get("path") and Path(spec["path"]).resolve() == root / "Tiltfile"
         for spec in (item.get("spec", {}) for item in files)
     ):
-        raise PreflightError(f"Tilt did not load this project's Tiltfile. {message}")
+        raise PreflightError(
+            f"The Tilt session on port {port} belongs to another checkout. Do not stop "
+            "it. Run with --disposable, or set TILT_PORT to this project's Tilt port."
+        )
     cluster = command_json(tilt + ["cluster", "default"], env, message).get(
         "status", {}
     )

@@ -181,7 +181,7 @@ jobs:
 
       - name: Run E2E in disposable kind
         working-directory: test-project
-        run: bash e2e/scripts/e2e-run.sh
+        run: bash e2e/scripts/e2e-run.sh --disposable
 
       - name: Upload Tilt E2E reports
         if: always()

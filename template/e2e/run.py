@@ -95,6 +95,17 @@ def verify(requirements):
     if missing:
         print(f"Missing required programs: {', '.join(missing)}", file=sys.stderr)
         return 1
+    # Import and launch checks run in a subprocess because Playwright's greenlet
+    # needs the Nix library path, which is scoped to browser subprocesses.
+    return subprocess.run(
+        [sys.executable, "-m", "e2e.run", "--check-browser"],
+        cwd=ROOT,
+        env=browser_environment(os.environ),
+        check=False,
+    ).returncode
+
+
+def check_modules():
     for module in (
         "httpx",
         "playwright",
@@ -111,12 +122,7 @@ def verify(requirements):
                 file=sys.stderr,
             )
             return 1
-    return subprocess.run(
-        [sys.executable, "-m", "e2e.run", "--check-browser"],
-        cwd=ROOT,
-        env=browser_environment(os.environ),
-        check=False,
-    ).returncode
+    return 0
 
 
 def browser_environment(env):
@@ -197,7 +203,7 @@ def report_directory():
     return report
 
 
-def run_suite(project, requested=()):
+def run_suite(project, requested=(), pytest_args=()):
     if verify(("docker", "kind", "kubectl", "tilt")):
         return 1
 
@@ -216,6 +222,7 @@ def run_suite(project, requested=()):
             "SCAF_E2E_PYTHON": sys.executable,
             "SCAF_E2E_REPORT_DIR": str(report_dir),
             "SCAF_E2E_CAPTURE_NAMES": ",".join(requested),
+            "SCAF_E2E_PYTEST_ARGS": shlex.join(pytest_args),
         }
         status = 1
         try:
@@ -252,9 +259,40 @@ def run_suite(project, requested=()):
 
     if not status:
         promote(report_dir, requested, ROOT / "docs" / "screenshots")
+    print_outcome(status, report_dir)
+    return status
+
+
+def print_outcome(status, report_dir):
     outcome = "failed" if status else "passed"
     print(f"E2E verification {outcome}. Reports: {report_dir}", flush=True)
-    return status
+    contexts = sorted(Path(report_dir).glob("failures/*/error-context.md"))
+    if status and contexts:
+        print("Read each failure's error context first:", flush=True)
+        for context in contexts:
+            print(f"  {context}", flush=True)
+
+
+def pytest_command(report_dir, extra=()):
+    extra = list(extra)
+    # Explicit test files or node IDs replace the default suite directory.
+    selected = any(
+        not arg.startswith("-") and (ROOT / arg.partition("::")[0]).exists()
+        for arg in extra
+    )
+    return [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-ra",
+        "--json-report",
+        "--tracing=retain-on-failure",
+        "--screenshot=only-on-failure",
+        f"--output={report_dir / 'playwright'}",
+        f"--json-report-file={report_dir / 'test-report.json'}",
+        *extra,
+        *([] if selected else [str(ROOT / "e2e" / "tests")]),
+    ]
 
 
 def run_pytest(project, target, report_dir, env):
@@ -276,18 +314,9 @@ def run_pytest(project, target, report_dir, env):
             env.update(fixture)
 
         status = run_logged(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                "-ra",
-                "--json-report",
-                "--tracing=retain-on-failure",
-                "--screenshot=only-on-failure",
-                f"--output={report_dir / 'playwright'}",
-                f"--json-report-file={test_report}",
-                str(ROOT / "e2e" / "tests"),
-            ],
+            pytest_command(
+                report_dir, shlex.split(env.get("SCAF_E2E_PYTEST_ARGS", ""))
+            ),
             report_dir / "pytest.log",
             browser_environment(env),
         )
@@ -396,9 +425,61 @@ def run_target(project, target, report_dir, temporary, env, context=None):
     return run_pytest(project, target, report_dir, env)
 
 
+def parse_arguments(argv):
+    if "--" in argv:
+        split = argv.index("--")
+        argv, extra = argv[:split], argv[split + 1 :]
+    else:
+        extra = []
+    parser = argparse.ArgumentParser(
+        prog="e2e/scripts/e2e-run.sh",
+        description=__doc__,
+        epilog="Arguments after -- go to pytest, for example -- -k navigation --headed.",
+    )
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--existing",
+        dest="mode",
+        action="store_const",
+        const="existing",
+        help="use this project's running Tilt stack",
+    )
+    modes.add_argument(
+        "--disposable",
+        dest="mode",
+        action="store_const",
+        const="disposable",
+        help="start a fresh kind cluster even if Tilt is running",
+    )
+    return parser.parse_args(argv).mode, extra
+
+
+def tilt_running(env):
+    port = env.get("TILT_PORT", "10350")
+    if not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535:
+        # Let the existing-stack preflight report the invalid port.
+        return True
+    try:
+        with socket.create_connection(("127.0.0.1", int(port)), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+def local_mode(flag, env):
+    """Return the local mode, reusing a running Tilt unless a flag chooses."""
+    if "E2E_BASE_URL" in env:
+        if flag:
+            raise PreflightError(f"Choose either --{flag} or E2E_BASE_URL.")
+        return None
+    if flag:
+        return flag
+    return "existing" if tilt_running(env) else "disposable"
+
+
 def main(argv):
     if argv == ["--check-browser"]:
-        return verify_browser()
+        return check_modules() or verify_browser()
     project = Project.load()
     env = dict(os.environ)
     try:
@@ -424,22 +505,29 @@ def main(argv):
                     context,
                 )
 
-        parser = argparse.ArgumentParser(description=__doc__)
-        parser.add_argument(
-            "--existing",
-            action="store_true",
-            help="use this project's running Tilt stack",
-        )
-        target = select_target(project, env, existing=parser.parse_args(argv).existing)
+        flag, pytest_args = parse_arguments(argv)
+        mode = local_mode(flag, env)
+        if mode and not flag:
+            reason = (
+                "reusing the running Tilt stack"
+                if mode == "existing"
+                else "no Tilt stack is running, so starting a disposable kind cluster"
+            )
+            print(
+                f"E2E mode: {reason}. Pass --existing or --disposable to choose.",
+                flush=True,
+            )
+        target = select_target(project, env, existing=mode == "existing")
         requested = parse_allowlist(env.get("E2E_SCREENSHOTS", ""))
         if target.mode == "disposable":
-            return run_suite(project, requested)
+            return run_suite(project, requested, pytest_args)
         required = (
             ("docker", "kind", "kubectl", "tilt") if target.mode == "existing" else ()
         )
         if verify(required):
             return 1
         env["SCAF_E2E_CAPTURE_NAMES"] = ",".join(requested)
+        env["SCAF_E2E_PYTEST_ARGS"] = shlex.join(pytest_args)
         report = report_directory()
         with tempfile.TemporaryDirectory(prefix="scaf-e2e-target-") as directory:
             status = run_target(
@@ -452,6 +540,7 @@ def main(argv):
             )
         if not status:
             promote(report, requested, ROOT / "docs" / "screenshots")
+        print_outcome(status, report)
         return status
     except PreflightError as error:
         print(f"E2E preflight failed: {error}", file=sys.stderr)

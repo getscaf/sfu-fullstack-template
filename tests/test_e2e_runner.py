@@ -79,7 +79,9 @@ class E2ERunnerTests(unittest.TestCase):
         )
         self.assertIn("pip install -r e2e/requirements.txt", stderr.getvalue())
 
-    def run_with_tilt_result(self, tilt_result, cleanup_result=0):
+    def run_with_tilt_result(
+        self, tilt_result, cleanup_result=0, pytest_args=(), return_tilt_env=False
+    ):
         with tempfile.TemporaryDirectory() as tmp:
             reports = Path(tmp)
 
@@ -100,7 +102,7 @@ class E2ERunnerTests(unittest.TestCase):
                 patch.object(e2e, "collect_diagnostics") as diagnostics,
                 patch.dict(os.environ, {"KUBECONFIG": "/existing/development-config"}),
             ):
-                result = e2e.run_suite(PROJECT)
+                result = e2e.run_suite(PROJECT, pytest_args=pytest_args)
 
             create, tilt, cleanup = (call.args for call in run.call_args_list)
             cluster = create[0][4]
@@ -112,6 +114,8 @@ class E2ERunnerTests(unittest.TestCase):
             self.assertEqual(create[2]["KUBECONFIG"], cleanup[2]["KUBECONFIG"])
             self.assertFalse(Path(create[2]["KUBECONFIG"]).exists())
             self.assertNotEqual(create[2]["KUBECONFIG"], "/existing/development-config")
+            if return_tilt_env:
+                return result, diagnostics.call_count, tilt[2]
             return result, diagnostics.call_count
 
     def test_failure_is_reported_and_cluster_is_deleted(self):
@@ -498,6 +502,62 @@ class E2ERunnerTests(unittest.TestCase):
                 shutil.rmtree(stages[0])
                 expected = b"previous screenshot" if rollback else b"new screenshot"
                 self.assertEqual((destination / "home.png").read_bytes(), expected)
+
+    def test_local_mode_reuses_a_running_tilt_unless_a_flag_chooses(self):
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            running = {"TILT_PORT": str(listener.getsockname()[1])}
+            self.assertEqual(e2e.local_mode(None, running), "existing")
+            self.assertEqual(e2e.local_mode("disposable", running), "disposable")
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            stopped = {"TILT_PORT": str(probe.getsockname()[1])}
+        self.assertEqual(e2e.local_mode(None, stopped), "disposable")
+        self.assertEqual(e2e.local_mode("existing", stopped), "existing")
+
+    def test_mode_flags_conflict_with_a_remote_target(self):
+        for flag in ("existing", "disposable"):
+            with self.subTest(flag=flag), self.assertRaises(PreflightError):
+                e2e.local_mode(flag, {"E2E_BASE_URL": "https://example.test"})
+        self.assertIsNone(
+            e2e.local_mode(None, {"E2E_BASE_URL": "https://example.test"})
+        )
+
+    def test_arguments_after_the_separator_reach_pytest(self):
+        flag, extra = e2e.parse_arguments(["--existing", "--", "-k", "about"])
+        self.assertEqual((flag, extra), ("existing", ["-k", "about"]))
+        self.assertEqual(e2e.parse_arguments([]), (None, []))
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            e2e.parse_arguments(["--existing", "--disposable"])
+
+        report = Path("/reports/run-1")
+        command = e2e.pytest_command(report, ["-k", "about"])
+        self.assertEqual(command[-3:], ["-k", "about", str(e2e.ROOT / "e2e" / "tests")])
+        selected = "e2e/tests/test_frontend.py::test_starter_navigation"
+        command = e2e.pytest_command(report, ["--headed", selected])
+        self.assertEqual(command[-2:], ["--headed", selected])
+        self.assertNotIn(str(e2e.ROOT / "e2e" / "tests"), command)
+
+    def test_disposable_run_forwards_pytest_arguments_to_the_tilt_child(self):
+        _, _, tilt_env = self.run_with_tilt_result(
+            0, pytest_args=["-k", "about"], return_tilt_env=True
+        )
+        self.assertEqual(tilt_env["SCAF_E2E_PYTEST_ARGS"], "-k about")
+
+    def test_failed_run_names_each_error_context(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory)
+            context = report / "failures" / "test_about-abc123" / "error-context.md"
+            context.parent.mkdir(parents=True)
+            context.write_text("## call failure\n")
+            with patch("sys.stdout", new_callable=io.StringIO) as stdout:
+                e2e.print_outcome(1, report)
+            self.assertIn(str(context), stdout.getvalue())
+            self.assertIn("E2E verification failed", stdout.getvalue())
+            with patch("sys.stdout", new_callable=io.StringIO) as stdout:
+                e2e.print_outcome(0, report)
+            self.assertNotIn("error-context", stdout.getvalue())
 
     def test_cleanup_launch_error_prints_the_cluster_recovery_command(self):
         with redirect_stderr(io.StringIO()) as stderr:
