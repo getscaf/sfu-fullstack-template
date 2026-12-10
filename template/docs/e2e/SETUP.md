@@ -38,7 +38,8 @@ a proxy.
 For remote mode set `E2E_BACKEND_URL` when Django uses a separate HTTPS origin.
 Set both `E2E_BASIC_AUTH_USERNAME` and `E2E_BASIC_AUTH_PASSWORD` from your secret
 manager when ingress requires Basic Auth. Each browser context scopes those
-credentials to its configured origin. With split origins, the public page
+credentials to its configured origin, so browser Basic Auth covers one origin:
+a backend protected on a separate host is not supported yet. With split origins, the public page
 must be able to reach the GraphQL endpoint using the application’s actual
 browser request and CORS policy. SSR must reach its separately configured
 upstream.
