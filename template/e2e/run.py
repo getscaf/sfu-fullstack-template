@@ -427,7 +427,13 @@ def run_target(project, target, report_dir, temporary, env, context=None):
 
 # pytest and pytest-playwright clear --basetemp and --output before the run, and
 # the runner relies on its own report file and failure artifacts.
-RUNNER_OPTIONS = ("--output", "--basetemp", "--json-report-file", "--screenshot", "--tracing")
+RUNNER_OPTIONS = (
+    "--output",
+    "--basetemp",
+    "--json-report-file",
+    "--screenshot",
+    "--tracing",
+)
 
 
 def parse_arguments(argv):
