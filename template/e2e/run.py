@@ -320,6 +320,11 @@ def run_pytest(project, target, report_dir, env):
             browser_environment(env),
             cwd=E2E_DIR,
         )
+        if not status and not executed_tests(test_report):
+            # --collect-only, --setup-only, --help and similar exit 0 without
+            # running any scenario, which must not count as verification.
+            print("pytest exited without error, but no scenario ran.", file=sys.stderr)
+            status = 1
         if not status and target.strict_publish and not publish_passed(test_report):
             raise PreflightError(
                 "Strict remote publish requires a passing Wagtail publish test."
@@ -348,17 +353,22 @@ def run_pytest(project, target, report_dir, env):
     return status
 
 
-def publish_passed(report):
+def executed_tests(report):
+    """Return the report's tests whose body ran; setup-only items have no call."""
     try:
         tests = json.loads(report.read_text(encoding="utf-8"))["tests"]
     except (OSError, ValueError, KeyError):
-        return False
+        return []
+    return [result for result in tests if "call" in result]
+
+
+def publish_passed(report):
     return any(
         result["nodeid"]
         .partition("[")[0]
         .endswith("test_wagtail.py::test_editor_publishes_updated_intro")
-        and result["outcome"] == "passed"
-        for result in tests
+        and result["call"]["outcome"] == "passed"
+        for result in executed_tests(report)
     )
 
 

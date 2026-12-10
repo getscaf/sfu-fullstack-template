@@ -1,6 +1,7 @@
 import errno
 import importlib.util
 import io
+import json
 import os
 import shutil
 import socket
@@ -404,14 +405,45 @@ class E2ERunnerTests(unittest.TestCase):
         ):
             with self.subTest(overrides=overrides), self.assertRaises(PreflightError):
                 select_target(PROJECT, {**env, **overrides})
+        node = "tests/test_wagtail.py::test_editor_publishes_updated_intro[chromium]"
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "report.json"
-            for outcome in ("passed", "skipped", "failed"):
-                report.write_text(
-                    '{"tests":[{"nodeid":"test_wagtail.py::test_editor_publishes_updated_intro[chromium]",'
-                    f'"outcome":"{outcome}"}}]}}'
-                )
-                self.assertEqual(e2e.publish_passed(report), outcome == "passed")
+            for result, passed in (
+                ({"outcome": "passed", "call": {"outcome": "passed"}}, True),
+                # --setup-only reports a passed item that never ran its body.
+                ({"outcome": "passed"}, False),
+                ({"outcome": "skipped"}, False),
+                ({"outcome": "failed", "call": {"outcome": "failed"}}, False),
+            ):
+                report.write_text(json.dumps({"tests": [{"nodeid": node, **result}]}))
+                self.assertEqual(e2e.publish_passed(report), passed, result)
+
+    def test_a_run_that_executes_no_scenario_fails(self):
+        project = Project("kind-cms-demo", "default", True, False, False)
+        target = select_target(project, {"E2E_BASE_URL": "https://example.test"})
+        ran = {"nodeid": "tests/t.py::a", "outcome": "passed", "call": {"outcome": "passed"}}
+        for report, expected in (
+            (None, 1),  # --help or --fixtures write no report
+            ({"tests": []}, 1),  # --collect-only
+            ({"tests": [{"nodeid": "tests/t.py::a", "outcome": "passed"}]}, 1),
+            ({"tests": [ran]}, 0),
+        ):
+            with self.subTest(report=report), tempfile.TemporaryDirectory() as directory:
+                report_dir = Path(directory)
+
+                def pytest_run(command, log, env, cwd):
+                    if report is not None:
+                        (report_dir / "test-report.json").write_text(json.dumps(report))
+                    return 0
+
+                with (
+                    patch.object(e2e, "run_logged", side_effect=pytest_run),
+                    redirect_stderr(io.StringIO()) as stderr,
+                ):
+                    status = e2e.run_pytest(project, target, report_dir, {})
+                self.assertEqual(status, expected)
+                if expected:
+                    self.assertIn("no scenario ran", stderr.getvalue())
 
     def test_fixture_retry_reuses_the_same_run_command_and_input(self):
         command = ["kubectl", "exec", "deployment/backend"]
