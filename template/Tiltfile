@@ -51,15 +51,15 @@ if e2e_context:
     docker_prune_settings(disable=True)
     backend_port = int(os.getenv("SCAF_E2E_BACKEND_PORT"))
     k8s_resource(workload="backend", port_forwards=port_forward(backend_port, 8000))
-    required_services = ["backend", "postgres", "mailhog", "redis"]
     {% if copier__create_nextjs_frontend %}
     frontend_port = int(os.getenv("SCAF_E2E_FRONTEND_PORT"))
     k8s_resource(workload="frontend", port_forwards=port_forward(frontend_port, 3000))
-    required_services.append("frontend")
     {% endif %}
-    {% if copier__use_celery %}
-    required_services.append("celery")
-    {% endif %}
+    # e2e/project.json lists the workloads; the runner checks the same list.
+    required_services = [
+        workload.split("/")[1]
+        for workload in read_json("e2e/project.json")["workloads"]
+    ]
     local_resource(
         "e2e",
         cmd=[os.getenv("SCAF_E2E_PYTHON"), "-m", "e2e.run", "--tilt-child"],

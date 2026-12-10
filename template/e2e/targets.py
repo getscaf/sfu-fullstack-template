@@ -37,24 +37,13 @@ class Project:
     nextjs: bool
     wagtail: bool
     celery: bool
+    # Rendered once in project.json; the Tiltfile waits for the same list.
+    workloads: tuple
 
     @classmethod
     def load(cls):
-        return cls(**json.loads(PROJECT.read_text(encoding="utf-8")))
-
-    @property
-    def workloads(self):
-        workloads = [
-            "deployment/backend",
-            "statefulset/postgres",
-            "deployment/mailhog",
-            "deployment/redis",
-        ]
-        if self.nextjs:
-            workloads.append("deployment/frontend")
-        if self.celery:
-            workloads.append("deployment/celery")
-        return workloads
+        data = json.loads(PROJECT.read_text(encoding="utf-8"))
+        return cls(**{**data, "workloads": tuple(data["workloads"])})
 
 
 @dataclass(frozen=True)

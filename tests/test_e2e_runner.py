@@ -24,7 +24,14 @@ from template.e2e.preflight import (
 )
 from template.e2e.targets import PreflightError, Project, select_target
 
-PROJECT = Project("kind-cms-demo", "default", True, True, False)
+WORKLOADS = (
+    "deployment/backend",
+    "statefulset/postgres",
+    "deployment/mailhog",
+    "deployment/redis",
+    "deployment/frontend",
+)
+PROJECT = Project("kind-cms-demo", "default", True, True, False, WORKLOADS)
 
 
 class E2ERunnerTests(unittest.TestCase):
@@ -209,13 +216,6 @@ class E2ERunnerTests(unittest.TestCase):
         workloads.assert_not_called()
         pytest.assert_not_called()
 
-    def test_workload_selection_includes_optional_celery(self):
-        self.assertNotIn("deployment/celery", PROJECT.workloads)
-        self.assertIn(
-            "deployment/celery",
-            Project(PROJECT.context, "default", False, True, True).workloads,
-        )
-
     def test_public_homepage_preflight_checks_the_generated_variant(self):
         next_data = '<script id="__NEXT_DATA__" type="application/json">%s</script>'
         for nextjs, homepage, headers in (
@@ -226,7 +226,7 @@ class E2ERunnerTests(unittest.TestCase):
                 {"content-type": "text/html", "x-scaf-page": "home"},
             ),
         ):
-            project = Project(PROJECT.context, "default", nextjs, False, False)
+            project = Project(PROJECT.context, "default", nextjs, False, False, WORKLOADS)
             target = select_target(project, {"E2E_BASE_URL": "https://example.test"})
             httpx = types.SimpleNamespace(Client=MagicMock(), RequestError=OSError)
             client = httpx.Client.return_value.__enter__.return_value
@@ -420,7 +420,7 @@ class E2ERunnerTests(unittest.TestCase):
                 self.assertEqual(e2e.publish_passed(report), passed, result)
 
     def test_a_run_that_executes_no_scenario_fails(self):
-        project = Project("kind-cms-demo", "default", True, False, False)
+        project = Project("kind-cms-demo", "default", True, False, False, WORKLOADS)
         target = select_target(project, {"E2E_BASE_URL": "https://example.test"})
         ran = {"nodeid": "tests/t.py::a", "outcome": "passed", "call": {"outcome": "passed"}}
         for report, expected in (

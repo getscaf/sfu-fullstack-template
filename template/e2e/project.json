@@ -1,7 +1,16 @@
+{%- set workloads = [
+  "deployment/backend",
+  "statefulset/postgres",
+  "deployment/mailhog",
+  "deployment/redis",
+] %}
+{%- if copier__create_nextjs_frontend %}{% set workloads = workloads + ["deployment/frontend"] %}{% endif %}
+{%- if copier__use_celery %}{% set workloads = workloads + ["deployment/celery"] %}{% endif %}
 {
   "context": {{ ("kind-" ~ copier__project_dash) | tojson }},
   "namespace": "default",
   "nextjs": {{ copier__create_nextjs_frontend | tojson }},
   "wagtail": {{ copier__use_wagtail | tojson }},
-  "celery": {{ copier__use_celery | tojson }}
+  "celery": {{ copier__use_celery | tojson }},
+  "workloads": {{ workloads | tojson }}
 }

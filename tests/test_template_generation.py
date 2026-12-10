@@ -39,6 +39,12 @@ class TemplateGenerationTests(unittest.TestCase):
                 e2e = json.loads((project / "e2e/project.json").read_text())
                 self.assertEqual(e2e["context"], "kind-cms-demo")
                 self.assertEqual((e2e["nextjs"], e2e["wagtail"]), (nextjs, wagtail))
+                # Tilt and the runner both wait for this one list.
+                self.assertEqual(
+                    e2e["workloads"],
+                    ["deployment/backend", "statefulset/postgres", "deployment/mailhog", "deployment/redis"]
+                    + (["deployment/frontend"] if nextjs else []),
+                )
                 rules = (project / "AGENTS.md").read_text()
                 self.assertIn("End-to-end tests", rules)
                 skill = project / ".agents/skills/visual-evidence/SKILL.md"
