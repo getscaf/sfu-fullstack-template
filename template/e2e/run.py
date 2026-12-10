@@ -22,7 +22,8 @@ from .preflight import check_http, check_workloads, kubectl, verify_kind, verify
 from .targets import FIXTURE_KEYS, PreflightError, Project, local_target, select_target
 
 ROOT = Path(__file__).resolve().parents[1]
-REPORTS = ROOT / "e2e" / "reports"
+E2E_DIR = ROOT / "e2e"
+REPORTS = E2E_DIR / "reports"
 
 
 def run_logged(command, log_path, env):
@@ -425,6 +426,11 @@ def run_target(project, target, report_dir, temporary, env, context=None):
     return run_pytest(project, target, report_dir, env)
 
 
+# pytest and pytest-playwright clear --basetemp and --output before the run, and
+# the runner relies on its own report file and failure artifacts.
+RUNNER_OPTIONS = ("--output", "--basetemp", "--json-report-file", "--screenshot", "--tracing")
+
+
 def parse_arguments(argv):
     if "--" in argv:
         split = argv.index("--")
@@ -451,7 +457,12 @@ def parse_arguments(argv):
         const="disposable",
         help="start a fresh kind cluster even if Tilt is running",
     )
-    return parser.parse_args(argv).mode, extra
+    mode = parser.parse_args(argv).mode
+    for arg in extra:
+        option = arg.partition("=")[0]
+        if option in RUNNER_OPTIONS:
+            parser.error(f"{option} cannot be passed to pytest; the runner sets it.")
+    return mode, extra
 
 
 def tilt_running(env):

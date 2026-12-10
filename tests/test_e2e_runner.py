@@ -531,13 +531,26 @@ class E2ERunnerTests(unittest.TestCase):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             e2e.parse_arguments(["--existing", "--disposable"])
 
-        report = Path("/reports/run-1")
-        command = e2e.pytest_command(report, ["-k", "about"])
-        self.assertEqual(command[-3:], ["-k", "about", str(e2e.ROOT / "e2e" / "tests")])
-        selected = "e2e/tests/test_frontend.py::test_starter_navigation"
-        command = e2e.pytest_command(report, ["--headed", selected])
-        self.assertEqual(command[-2:], ["--headed", selected])
-        self.assertNotIn(str(e2e.ROOT / "e2e" / "tests"), command)
+    def test_forwarded_options_cannot_redirect_runner_owned_output(self):
+        for extra in (
+            ["--output=docs/screenshots"],
+            ["--output", "docs/screenshots"],
+            ["--basetemp=docs"],
+            ["--json-report-file", "report.json"],
+            ["--screenshot=off"],
+            ["--tracing", "off"],
+        ):
+            with (
+                self.subTest(extra=extra),
+                redirect_stderr(io.StringIO()) as stderr,
+                self.assertRaises(SystemExit),
+            ):
+                e2e.parse_arguments(["--", *extra])
+            self.assertIn("the runner sets", stderr.getvalue())
+        self.assertEqual(
+            e2e.parse_arguments(["--", "--headed", "-k", "output"])[1],
+            ["--headed", "-k", "output"],
+        )
 
     def test_disposable_run_forwards_pytest_arguments_to_the_tilt_child(self):
         _, _, tilt_env = self.run_with_tilt_result(
