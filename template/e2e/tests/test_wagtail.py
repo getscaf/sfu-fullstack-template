@@ -17,18 +17,34 @@ pytestmark = [
 
 
 def wagtail_login_form(page, login_url):
-    """Return Wagtail's own login form, checked before any credential is typed.
+    """Return Wagtail's login form and its sign-in button, checked before use.
 
     A proxy or SSO page can also ask for a password, so require exactly one
-    Wagtail login form that posts back to the backend's login URL.
+    Wagtail login form. The button that is clicked must POST to the backend's
+    login URL, so credentials never go into a URL or to another address.
     """
     form = page.locator("body#wagtail form.login-form").filter(
         has=page.locator("input[name=password]")
     )
     expect(form).to_have_count(1)
-    action = form.evaluate("form => form.action")
-    assert action == login_url, f"Login form posts to {action}, not {login_url}"
-    return form
+    button = form.get_by_role("button", name="Sign in", exact=True)
+    expect(button).to_have_count(1)
+    owned, method, action = button.evaluate("""button => {
+            const form = button.form;
+            const formaction = button.getAttribute("formaction");
+            return [
+                Boolean(form && form.matches("body#wagtail form.login-form")),
+                (button.getAttribute("formmethod") || (form ? form.method : "get"))
+                    .toLowerCase(),
+                formaction
+                    ? new URL(formaction, document.baseURI).href
+                    : form ? form.action : "",
+            ];
+        }""")
+    assert owned, "The sign-in button submits a different form"
+    assert method == "post", f"The sign-in button submits with {method.upper()}"
+    assert action == login_url, f"The sign-in button posts to {action}, not {login_url}"
+    return form, button
 
 
 def test_wagtail_login_is_available(open_page, backend_url):
@@ -36,7 +52,7 @@ def test_wagtail_login_is_available(open_page, backend_url):
     login = f"{backend_url}/cms/login/"
     assert page.goto(login).ok
     expect(page).to_have_url(login)
-    form = wagtail_login_form(page, login)
+    form, _ = wagtail_login_form(page, login)
     expect(form.locator("input[name=password]")).to_be_visible()
 
 
@@ -65,10 +81,10 @@ def test_editor_publishes_updated_intro(open_page, backend_url, public_url, next
     editor = open_page(backend_url)
     assert editor.goto(login_page).ok
     expect(editor).to_have_url(login_page)
-    form = wagtail_login_form(editor, login_page)
+    form, sign_in = wagtail_login_form(editor, login_page)
     form.locator("input[name=username]").fill(os.environ["E2E_WAGTAIL_USERNAME"])
     form.locator("input[name=password]").fill(os.environ["E2E_WAGTAIL_PASSWORD"])
-    form.get_by_role("button", name="Sign in", exact=True).click()
+    sign_in.click()
 
     assert editor.goto(edit_page).ok
     expect(editor).to_have_url(edit_page)

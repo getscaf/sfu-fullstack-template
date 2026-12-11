@@ -652,7 +652,8 @@ class E2ERunnerTests(unittest.TestCase):
         )
         wagtail = (
             '<body id="wagtail" class="login"><form class="login-form" '
-            'action="/cms/login/"><input type="password" name="password"></form>'
+            'action="/cms/login/" method="post"><input type="password" name="password">'
+            '<button type="submit">Sign in</button></form>'
         )
         generic = '<body><form action="/sso/"><input name="password"></form></body>'
         lookalike = (
@@ -660,11 +661,20 @@ class E2ERunnerTests(unittest.TestCase):
             '<input name="password"></form></body>'
         )
         foreign = wagtail.replace('action="/cms/login/"', 'action="https://sso.test/login/"')
+        # A GET submission would put the credentials in the request URL.
+        no_method = wagtail.replace(' method="post"', "")
+        get_button = wagtail.replace('type="submit"', 'type="submit" formmethod="get"')
+        moved_button = wagtail.replace(
+            'type="submit"', 'type="submit" formaction="https://sso.test/"'
+        )
         for body, ready in (
             (wagtail, True),
             (generic, False),
             (lookalike, False),
             (foreign, False),
+            (no_method, False),
+            (get_button, False),
+            (moved_button, False),
         ):
             with (
                 self.subTest(body=body),

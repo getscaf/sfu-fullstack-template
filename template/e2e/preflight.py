@@ -320,7 +320,11 @@ def starter_homepage(response, nextjs):
 
 
 class LoginForms(HTMLParser):
-    """Collect login-form actions that have a password field, inside body#wagtail."""
+    """Collect the Wagtail login forms inside body#wagtail.
+
+    Each form records its attributes, whether it has a password field, and the
+    attributes of its submit buttons, which can override the method and URL.
+    """
 
     def __init__(self):
         super().__init__()
@@ -334,27 +338,58 @@ class LoginForms(HTMLParser):
             self.wagtail = attrs.get("id") == "wagtail"
         elif tag == "form":
             classes = (attrs.get("class") or "").split()
-            self.form = attrs if self.wagtail and "login-form" in classes else None
-        elif tag == "input" and self.form is not None:
-            if attrs.get("name") == "password":
-                self.forms.append(self.form.get("action") or "")
+            if self.wagtail and "login-form" in classes:
+                self.form = {"attrs": attrs, "password": False, "submitters": []}
+                self.forms.append(self.form)
+            else:
                 self.form = None
+        elif self.form is not None and tag in ("input", "button"):
+            kind = (
+                attrs.get("type") or ("submit" if tag == "button" else "text")
+            ).lower()
+            if tag == "input" and attrs.get("name") == "password":
+                self.form["password"] = True
+            if kind in ("submit", "image"):
+                self.form["submitters"].append(attrs)
 
     def handle_endtag(self, tag):
         if tag == "form":
             self.form = None
 
 
+def posts_to(attrs, method_key, action_key, login_url, default_method, default_action):
+    method = (attrs.get(method_key) or default_method).lower()
+    action = urljoin(login_url, attrs.get(action_key) or default_action)
+    return method == "post" and action == login_url
+
+
 def wagtail_login(html, login_url):
     """Return whether html is Wagtail's admin login, not any sign-in form.
 
-    The page needs exactly one Wagtail login form with a password field, and
-    that form must post back to login_url.
+    The page needs exactly one Wagtail login form with a password field. The
+    form and every submit button must POST to login_url, so credentials never
+    go into a URL or to another address.
     """
     parser = LoginForms()
     parser.feed(html)
     parser.close()
-    return len(parser.forms) == 1 and urljoin(login_url, parser.forms[0]) == login_url
+    forms = [form for form in parser.forms if form["password"]]
+    if len(forms) != 1 or not forms[0]["submitters"]:
+        return False
+    form = forms[0]["attrs"]
+    if not posts_to(form, "method", "action", login_url, "get", ""):
+        return False
+    return all(
+        posts_to(
+            button,
+            "formmethod",
+            "formaction",
+            login_url,
+            form["method"],
+            form.get("action") or "",
+        )
+        for button in forms[0]["submitters"]
+    )
 
 
 def check_http(target, project, env):
