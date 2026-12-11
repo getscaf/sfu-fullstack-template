@@ -33,6 +33,8 @@ WORKLOADS = (
     "deployment/frontend",
 )
 PROJECT = Project("kind-cms-demo", "default", True, True, False, WORKLOADS)
+# A synthetic credential that repr() and JSON both escape.
+ESCAPED_SECRET = "back\\slash'quote\"double"
 
 
 class E2ERunnerTests(unittest.TestCase):
@@ -626,6 +628,12 @@ class E2ERunnerTests(unittest.TestCase):
                 {"E2E_WAGTAIL_USERNAME": "abcd", "E2E_WAGTAIL_PASSWORD": "cdef"},
                 "xabcdefx",
                 "x[redacted]x",
+            ),
+            (
+                {"E2E_WAGTAIL_PASSWORD": ESCAPED_SECRET},
+                # repr() and JSON escape the value, as --showlocals and reports do.
+                f"{ESCAPED_SECRET!r} {json.dumps(ESCAPED_SECRET)}",
+                "'[redacted]' \"[redacted]\"",
             ),
         ):
             with self.subTest(text=text):

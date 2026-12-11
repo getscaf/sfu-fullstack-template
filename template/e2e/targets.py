@@ -22,6 +22,21 @@ SECRET_VARIABLES = (
 )
 
 
+def secret_forms(secret):
+    """Return the secret as written and as repr() and JSON escape it.
+
+    pytest's --showlocals and tracebacks print repr() of locals, and reports
+    may carry JSON-escaped text, so each escaped form must be hidden too.
+    """
+    forms = {
+        secret,
+        repr(secret)[1:-1],
+        json.dumps(secret)[1:-1],
+        json.dumps(secret, ensure_ascii=False)[1:-1],
+    }
+    return {form for form in forms if form}
+
+
 def redact(text, env):
     """Replace each configured credential in text.
 
@@ -32,10 +47,11 @@ def redact(text, env):
     for name in SECRET_VARIABLES:
         if not (secret := env.get(name)):
             continue
-        start = text.find(secret)
-        while start != -1:
-            hidden[start : start + len(secret)] = [True] * len(secret)
-            start = text.find(secret, start + 1)
+        for form in secret_forms(secret):
+            start = text.find(form)
+            while start != -1:
+                hidden[start : start + len(form)] = [True] * len(form)
+                start = text.find(form, start + 1)
     if not any(hidden):
         return text
     parts = []

@@ -13,7 +13,9 @@ from pathlib import Path
 from template.e2e.run import browser_environment
 
 ROOT = Path(__file__).resolve().parents[1]
-SECRET = "synthetic-artifact-redaction-proof"
+SECRET = "synthetic-artifact-redaction-proof" + "\\back'slash\"quote"
+# repr() and JSON escape these forms, so redaction must hide them as well.
+SECRET_FORMS = (SECRET, repr(SECRET)[1:-1], json.dumps(SECRET)[1:-1])
 CASES = """
 import logging
 import os
@@ -91,6 +93,7 @@ class FailureArtifactsTests(unittest.TestCase):
                     "-m",
                     "pytest",
                     "-q",
+                    "--showlocals",
                     "--json-report",
                     f"--json-report-file={json_report}",
                     "--tracing=retain-on-failure",
@@ -107,9 +110,11 @@ class FailureArtifactsTests(unittest.TestCase):
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 1, output)
-            self.assertNotIn(SECRET, output)
+            for form in SECRET_FORMS:
+                self.assertNotIn(form, output)
             json_text = json_report.read_text(encoding="utf-8")
-            self.assertFalse(SECRET in json_text, "Credential retained in JSON report")
+            for form in SECRET_FORMS:
+                self.assertNotIn(form, json_text)
             tests = {
                 test["nodeid"].split("::")[-1]: test
                 for test in json.loads(json_text)["tests"]
@@ -136,7 +141,8 @@ class FailureArtifactsTests(unittest.TestCase):
                     content = files[0].read_text(encoding="utf-8")
                     self.assertIn(f"## {stage} failure", content)
                     self.assertIn(context, content)
-                    self.assertNotIn(SECRET, content)
+                    for form in SECRET_FORMS:
+                        self.assertNotIn(form, content)
                     if name == "call-chromium":
                         self.assertIn("[redacted]", content)
 
