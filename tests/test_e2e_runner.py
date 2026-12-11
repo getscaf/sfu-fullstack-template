@@ -764,8 +764,43 @@ class E2ERunnerTests(unittest.TestCase):
             self.assertEqual(second.returncode, 0, second.stderr)
             self.assertEqual(calls.read_text().splitlines().count("venv"), 1)
 
+    def test_activated_managed_venv_holds_the_shared_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            command, env, calls, lock = self.launcher_sandbox(root)
+            first = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(first.returncode, 0, first.stderr)
+            calls.unlink()
+            env = {**env, "VIRTUAL_ENV": str(root / "e2e" / ".venv")}
+            result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(calls.read_text().splitlines(), ["python -m e2e.run", "leased"])
+
+    def test_launcher_retries_an_interrupted_venv_creation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            command, env, calls, lock = self.launcher_sandbox(root)
+            fake = root / "bin" / "python3"
+            interrupt = root / "interrupt"
+            interrupt.touch()
+            # Fail once after venv --clear has emptied the directory.
+            fake.write_text(
+                fake.read_text().replace(
+                    'if [ "$1 $2" = "-m venv" ]; then\n',
+                    'if [ "$1 $2" = "-m venv" ]; then\n'
+                    f'  if [ -e "{interrupt}" ]; then rm "{interrupt}"; '
+                    'mkdir -p "$4"; exit 1; fi\n',
+                    1,
+                )
+            )
+            first = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(first.returncode, 0)
+            second = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(second.returncode, 0, second.stderr)
+            self.assertIn("venv", calls.read_text().splitlines())
+
     def test_launcher_never_clears_a_directory_it_does_not_own(self):
-        for kind in ("symlink", "unowned"):
+        for kind in ("symlink", "symlink to a stamped venv", "unowned"):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 command, env, calls, lock = self.launcher_sandbox(root)
@@ -773,7 +808,9 @@ class E2ERunnerTests(unittest.TestCase):
                 other.mkdir()
                 (other / "keep.txt").write_text("keep")
                 venv = root / "e2e" / ".venv"
-                if kind == "symlink":
+                if kind.startswith("symlink"):
+                    if kind != "symlink":
+                        (other / ".scaf-e2e-requirements").write_text("stale\n")
                     venv.symlink_to(other, target_is_directory=True)
                 else:
                     shutil.copytree(other, venv)

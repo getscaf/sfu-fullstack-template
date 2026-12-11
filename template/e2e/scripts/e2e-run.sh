@@ -18,20 +18,10 @@ if [[ -z "${IN_NIX_SHELL:-}" && -z "${SCAF_E2E_NO_NIX:-}" && -z "${CI:-}" \
         --command bash "$root/e2e/scripts/e2e-run.sh" "$@"
 fi
 
-python=python3
-if [[ -n "${VIRTUAL_ENV:-}" ]]; then
-    # Use the active environment's interpreter, not whichever python3 is first
-    # on PATH (a Nix shell puts its own Python ahead of the venv).
-    python="$VIRTUAL_ENV/bin/python"
-elif [[ -z "${SCAF_E2E_NO_VENV:-}" && -z "${CI:-}" ]]; then
-    venv="$root/e2e/.venv"
-    stamp="$venv/.scaf-e2e-requirements"
-    owner="$venv/.scaf-e2e-venv"
-    # Runs share a lock beside the venv. A running suite keeps a shared hold
-    # through exec, so a rebuild, which needs an exclusive hold, waits for it.
-    exec 9>>"$root/e2e/.venv.lock"
-    lock() {
-        python3 - "$1" <<'PY'
+# Runs share a lock beside the managed venv. A running suite keeps a shared
+# hold through exec, so a rebuild, which needs an exclusive hold, waits for it.
+lock() {
+    python3 - "$1" <<'PY'
 import fcntl, sys
 operation = getattr(fcntl, sys.argv[1])
 try:
@@ -40,7 +30,31 @@ except BlockingIOError:
     print("E2E: waiting for another E2E run that uses e2e/.venv", file=sys.stderr)
     fcntl.flock(9, operation)
 PY
+}
+
+python=python3
+venv="$root/e2e/.venv"
+if [[ -n "${VIRTUAL_ENV:-}" ]]; then
+    # Use the active environment's interpreter, not whichever python3 is first
+    # on PATH (a Nix shell puts its own Python ahead of the venv).
+    python="$VIRTUAL_ENV/bin/python"
+    if [[ ! -L "$venv" && "$(cd "$VIRTUAL_ENV" 2>/dev/null && pwd -P)" \
+        == "$(cd "$root/e2e" && pwd -P)/.venv" ]]; then
+        # The activated venv is the managed one: keep a rebuild from clearing it.
+        exec 9>>"$root/e2e/.venv.lock"
+        lock LOCK_SH
+    fi
+elif [[ -z "${SCAF_E2E_NO_VENV:-}" && -z "${CI:-}" ]]; then
+    stamp="$venv/.scaf-e2e-requirements"
+    owner="$venv/.scaf-e2e-venv"
+    # venv --clear empties the directory, so an interrupted build loses the
+    # marker inside it. The claim beside it names the directory by inode.
+    claim="$root/e2e/.venv.claim"
+    inode() { python3 -c 'import os, sys; s = os.lstat(sys.argv[1]); print(s.st_dev, s.st_ino)' "$venv"; }
+    owned() {
+        [[ -e "$owner" || -e "$stamp" ]] || [[ -f "$claim" && "$(cat "$claim")" == "$(inode)" ]]
     }
+    exec 9>>"$root/e2e/.venv.lock"
     base="$(python3 -c 'import sys; print(sys.base_prefix)')"
     # The Nix shell puts its Python packages on PYTHONPATH. Clear it so pip
     # installs every requirement into the venv and the pinned versions win.
@@ -65,7 +79,7 @@ PY
         if ! ready; then
             # Never clear a directory this launcher did not create: venv
             # --clear would empty a symlink's target or someone else's files.
-            if [[ -L "$venv" ]] || [[ -e "$venv" && ! -e "$owner" && ! -e "$stamp" ]]; then
+            if [[ -L "$venv" ]] || { [[ -e "$venv" ]] && ! owned; }; then
                 echo "E2E: e2e/.venv is a symlink or was not created by this launcher," \
                     "so it will not be cleared. Move it aside, or activate it and" \
                     "rerun with SCAF_E2E_NO_VENV=1." >&2
@@ -73,6 +87,8 @@ PY
             fi
             echo "E2E: installing e2e/requirements.txt into e2e/.venv" >&2
             rm -f "$stamp"
+            mkdir -p "$venv"
+            inode > "$claim"
             python3 -m venv --clear "$venv"
             touch "$owner"
             "$venv/bin/python" -m pip install --quiet --disable-pip-version-check \
