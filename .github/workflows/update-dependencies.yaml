@@ -18,9 +18,10 @@ jobs:
     runs-on: ubuntu-latest
     environment: dev
     timeout-minutes: 120
-    # The default token only reads PR checks while waiting. Writes use the
+    # The default token reads PR checks and workflow runs. Writes use the
     # dependency GitHub App token.
     permissions:
+      actions: read
       contents: read
       pull-requests: read
       checks: read
@@ -128,9 +129,7 @@ jobs:
           PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
           PR_SHA: ${{ steps.pr.outputs.pull-request-head-sha }}
           PR_BRANCH: ${{ steps.pr.outputs.pull-request-branch }}
-        run: |
-          gh --version
-          python .github/scripts/merge_dependency_pr.py merge "$GITHUB_REPOSITORY" "$PR_NUMBER" "$PR_SHA" "$PR_BRANCH"
+        run: python .github/scripts/merge_dependency_pr.py merge "$GITHUB_REPOSITORY" "$PR_NUMBER" "$PR_SHA" "$PR_BRANCH"
 
   notify-failure:
     needs: update

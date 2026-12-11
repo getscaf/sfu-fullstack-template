@@ -8,23 +8,24 @@ uses a short-lived app token to request a protected merge for that same head.
 import argparse
 import json
 import os
-import re
 import subprocess
 import sys
 import time
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 REQUIRED_CHECKS = {"test-template", "dependency-tests"}
+VALIDATION_WORKFLOWS = ("test-template.yaml", "dependency-tests.yaml")
+CHECK_START_TIMEOUT = 300
 CHECK_POLL_INTERVAL = 30
 HEAD_GRACE_PERIOD = 30
 HEAD_POLL_INTERVAL = 2
 GITHUB_CALL_TIMEOUT = 15
-# gh includes the GraphQL mutation path and may print a merge-queue warning.
-MERGE_HEAD_MISMATCH = re.compile(
-    r"(?:! The merge strategy for [^\n]+ is set by the merge queue\n)?"
-    r"GraphQL: Head branch was modified\. Review and try the merge again\. "
-    r"\((?:mergePullRequest|enablePullRequestAutoMerge)\)"
-)
+# Keep unrelated merge failures visible even if the branch changed afterward.
+MERGE_HEAD_MISMATCH_ERRORS = {
+    "GraphQL: Head branch was modified. Review and try the merge again. "
+    f"({mutation})"
+    for mutation in ("mergePullRequest", "enablePullRequestAutoMerge")
+}
 
 
 def checks_passed(checks, required):
@@ -131,12 +132,37 @@ def confirm_open_head(repository, number, sha, branch, deadline=None):
         raise RuntimeError(f"Invalid Git ref for PR #{number} at {sha} on {ref_name}")
     pr = read_pr(repository, number, sha, branch, deadline)
     observed = pr["headRefOid"]
+    if pr["state"] == "OPEN" and ref_sha == sha and observed != sha:
+        raise RuntimeError(
+            f"GitHub has not synchronized PR #{number}. {ref_name} points to "
+            f"the expected commit {sha}, but the PR still reports {observed}. "
+            "Rerun the nightly dependency update."
+        )
     if pr["state"] != "OPEN" or observed != ref_sha:
         raise RuntimeError(
             f"Could not reconcile PR #{number} (expected {sha}). "
             f"{ref_name} points to {ref_sha}, PR is {pr['state']} at {observed}"
         )
     return pr
+
+
+def verify_validation_started(repository, number, sha, branch, deadline):
+    query = urlencode({"head_sha": sha, "branch": branch, "per_page": 1})
+    missing = []
+    for workflow in VALIDATION_WORKFLOWS:
+        result = read_github(
+            ["api", f"repos/{repository}/actions/workflows/{workflow}/runs?{query}"],
+            number,
+            deadline,
+        )
+        if not result["workflow_runs"]:
+            missing.append(workflow)
+    if missing:
+        raise TimeoutError(
+            f"GitHub did not start validation for PR #{number} at {sha} on {branch} "
+            f"within {CHECK_START_TIMEOUT} seconds. Missing workflow runs for "
+            f"{', '.join(missing)}. Rerun the nightly dependency update."
+        )
 
 
 def superseded(number, sha, observed):
@@ -149,7 +175,9 @@ def superseded(number, sha, observed):
 
 
 def wait_for_checks(repository, number, sha, branch, timeout=5400):
-    deadline = time.monotonic() + timeout
+    started_at = time.monotonic()
+    deadline = started_at + timeout
+    startup_deadline = started_at + CHECK_START_TIMEOUT
     grace_deadline = None
     while True:
         pr = read_pr(repository, number, sha, branch, deadline)
@@ -179,8 +207,14 @@ def wait_for_checks(repository, number, sha, branch, timeout=5400):
         if status != "pending":
             print(f"PR #{number} expected head {sha} is {status}", flush=True)
             return status
+        if startup_deadline is not None and time.monotonic() >= startup_deadline:
+            verify_validation_started(repository, number, sha, branch, deadline)
+            startup_deadline = None
         print(f"Waiting for checks on PR #{number} ({sha})", flush=True)
-        time.sleep(min(CHECK_POLL_INTERVAL, remaining_time(deadline, number)))
+        delay = min(CHECK_POLL_INTERVAL, remaining_time(deadline, number))
+        if startup_deadline is not None:
+            delay = min(delay, max(0, startup_deadline - time.monotonic()))
+        time.sleep(delay)
 
 
 def request_merge(repository, number, sha, branch):
@@ -226,7 +260,13 @@ def request_merge(repository, number, sha, branch):
         stderr = (error.stderr or "").strip()
         if stderr:
             error.add_note(stderr)
-        if not MERGE_HEAD_MISMATCH.fullmatch(stderr):
+        graphql_errors = [
+            line for line in stderr.splitlines() if line.startswith("GraphQL: ")
+        ]
+        if (
+            len(graphql_errors) != 1
+            or graphql_errors[0] not in MERGE_HEAD_MISMATCH_ERRORS
+        ):
             raise
         try:
             confirmed_sha = confirm_open_head(repository, number, sha, branch)[

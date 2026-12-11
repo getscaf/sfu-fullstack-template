@@ -31,6 +31,15 @@ VIEW = [
     "number,headRepository,headRefName,headRefOid,state,statusCheckRollup",
 ]
 REF = ["gh", "api", f"repos/{REPO}/git/ref/heads/{BRANCH}"]
+WORKFLOW_RUNS = [
+    [
+        "gh",
+        "api",
+        f"repos/{REPO}/actions/workflows/{workflow}/runs"
+        "?head_sha=expected&branch=automation%2Fdependencies%2Ffrontend-packages&per_page=1",
+    ]
+    for workflow in ("test-template.yaml", "dependency-tests.yaml")
+]
 MERGE = [
     "gh",
     "pr",
@@ -182,12 +191,20 @@ class MergeGateTests(unittest.TestCase):
             (merge.request_merge, [pr(sha="stale")]),
         ):
             with self.subTest(operation=operation.__name__):
-                self.script(*views, ref("expected"), pr(sha="other"))
+                self.script(*views, ref("newer"), pr(sha="other"))
                 with self.assertRaisesRegex(
-                    RuntimeError, "points to expected, PR is OPEN at other"
+                    RuntimeError, "points to newer, PR is OPEN at other"
                 ):
                     operation(*PR_ARGS)
                 self.assert_commands(*([VIEW] * len(views)), REF, VIEW)
+
+    def test_expected_branch_with_stale_pr_head_reports_sync_failure(self):
+        self.script(*([pr(sha="stale")] * 3), ref("expected"), pr(sha="stale"))
+        with self.assertRaisesRegex(
+            RuntimeError, r"GitHub has not synchronized PR #7.*expected.*stale.*Rerun"
+        ):
+            merge.wait_for_checks(*PR_ARGS)
+        self.assert_commands(VIEW, VIEW, VIEW, REF, VIEW)
 
     def test_missing_ref_fails_with_the_lookup_error(self):
         error = subprocess.CalledProcessError(1, REF, stderr="gh: Not Found (HTTP 404)")
@@ -251,6 +268,46 @@ class MergeGateTests(unittest.TestCase):
                 self.assertEqual(self.run.call_args.kwargs["timeout"], 1)
                 self.clock.sleep.assert_called_once_with(1)
 
+    def test_wait_fails_early_if_required_validation_does_not_start(self):
+        pending = pr(checks=[check("Lint PR")])
+        self.script(
+            pending,
+            pending,
+            pending,
+            response({"workflow_runs": []}),
+            response({"workflow_runs": [{"status": "queued"}]}),
+        )
+        with patch.object(merge, "CHECK_START_TIMEOUT", 45):
+            with self.assertRaisesRegex(
+                TimeoutError,
+                r"PR #7 at expected.*within 45 seconds.*test-template\.yaml.*Rerun",
+            ):
+                merge.wait_for_checks(*PR_ARGS)
+        self.assert_commands(VIEW, VIEW, VIEW, *WORKFLOW_RUNS)
+        self.assertEqual(self.clock.sleep.call_args_list, [call(30), call(15)])
+
+    def test_wait_continues_when_both_validation_runs_exist(self):
+        queued = response({"workflow_runs": [{"status": "queued"}]})
+        pending = pr(checks=[])
+        self.script(pending, pending, queued, queued, pending, pr())
+        with patch.object(merge, "CHECK_START_TIMEOUT", 30):
+            self.assertEqual(merge.wait_for_checks(*PR_ARGS), "ready")
+        self.assert_commands(VIEW, VIEW, *WORKFLOW_RUNS, VIEW, VIEW)
+        self.assertEqual(
+            self.clock.sleep.call_args_list, [call(30), call(30), call(30)]
+        )
+
+    def test_validation_start_lookup_failure_propagates(self):
+        error = subprocess.CalledProcessError(
+            1, WORKFLOW_RUNS[0], stderr="gh: HTTP 403"
+        )
+        self.script(pr(checks=[]), pr(checks=[]), error)
+        with patch.object(merge, "CHECK_START_TIMEOUT", 30):
+            with self.assertRaises(subprocess.CalledProcessError) as raised:
+                merge.wait_for_checks(*PR_ARGS)
+        self.assertIs(raised.exception, error)
+        self.assert_commands(VIEW, VIEW, WORKFLOW_RUNS[0])
+
     def test_reconciliation_calls_share_the_overall_wait_deadline(self):
         self.script(
             *([pr(sha="other")] * 3),
@@ -307,6 +364,7 @@ class MergeGateTests(unittest.TestCase):
             HEAD_ERROR.replace("mergePullRequest", "enablePullRequestAutoMerge"),
             queue_warning
             + HEAD_ERROR.replace("mergePullRequest", "enablePullRequestAutoMerge"),
+            HEAD_ERROR + "A new release of gh is available.\n",
         ):
             with self.subTest(stderr=stderr):
                 error = subprocess.CalledProcessError(1, MERGE, stderr=stderr)
@@ -436,8 +494,9 @@ class MergeGateTests(unittest.TestCase):
 class MergeWorkflowTests(unittest.TestCase):
     def test_only_ready_wait_outcome_unlocks_token_and_merge_steps(self):
         workflow = ROOT / ".github/workflows/update-dependencies.yaml"
-        steps = yaml.safe_load(workflow.read_text())["jobs"]["update"]["steps"]
-        steps = {step["name"]: step for step in steps if "name" in step}
+        job = yaml.safe_load(workflow.read_text())["jobs"]["update"]
+        self.assertEqual(job["permissions"]["actions"], "read")
+        steps = {step["name"]: step for step in job["steps"] if "name" in step}
         wait = steps["Wait for PR checks"]
         self.assertEqual(wait["id"], "checks")
         self.assertEqual(wait["env"]["GH_TOKEN"], "${{ github.token }}")

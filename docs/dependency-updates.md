@@ -88,16 +88,22 @@ minutes and verifies that the PR still has the expected head commit on every
 poll. It waits for both named checks and all other reported checks to succeed.
 Missing or pending checks keep it waiting. Failed, skipped, cancelled,
 timed-out, or other non-success conclusions fail the stream and leave the PR
-open.
+open. If checks are still pending after five minutes, the gate looks up runs
+for both validation workflows on the expected commit and branch. A missing
+run fails the stream with a rerun instruction. Queued or running validation
+can continue under the 90-minute limit.
 
 At the first head mismatch, the read-only gate gives GitHub up to 30 seconds
 to report the expected SHA. If the mismatch persists, it reads the automation
 branch's Git ref and then fetches the PR again. Agreement on the expected SHA
 resumes check gating. Agreement on a different SHA for the same open PR and
 branch marks the job's update as superseded. The gate logs both SHAs in a
-warning and ends the stream successfully without minting a merge token. A
-missing ref, inconsistent reads, or an unexpected PR identity or state fails
-the stream. An already-merged expected head also ends the stream successfully.
+warning and ends the stream successfully without minting a merge token.
+If the branch already points to the expected commit and the PR still reports
+another SHA, the gate reports a PR synchronization failure and asks for a
+rerun. Other inconsistent reads, a missing ref, or an unexpected PR identity
+or state also fail the stream. An already-merged expected head ends the stream
+successfully.
 
 After the checks pass, the job mints a fresh app token and rechecks readiness
 once before requesting
@@ -202,8 +208,12 @@ configured GitHub Actions run is needed to verify the following behavior:
 - Change a disposable PR's head between readiness and the merge request.
   Verify the recheck or GitHub's SHA guard prevents a merge request for the
   replacement. Record the runner's `gh` version and the PR and run links.
-- Confirm missing or pending checks wait and non-success conclusions fail,
-  including additional checks outside the two named required checks.
+- Simulate a branch at the expected SHA with stale PR metadata. Confirm the
+  gate reports a synchronization failure and requests a rerun.
+- Exercise a commit where a required validation workflow never appears.
+  Confirm the gate reports the missing run after five minutes. Confirm
+  queued checks still wait and non-success conclusions still fail, including
+  additional checks outside the two required workflows.
 - Confirm a passing PR requests squash auto-merge without bypass. Exercise
   required reviews, an updated base, and the merge queue, verifying both
   required workflows report checks for `merge_group`.
