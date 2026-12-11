@@ -1,4 +1,5 @@
 import errno
+import fcntl
 import importlib.util
 import io
 import json
@@ -659,6 +660,69 @@ class E2ERunnerTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(PreflightError, "Wagtail login"):
                         check_http(target, project, {})
+
+    def test_launcher_does_not_rebuild_the_venv_while_a_suite_uses_it(self):
+        python3 = shutil.which("python3")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "e2e" / "scripts").mkdir(parents=True)
+            shutil.copy(e2e.E2E_DIR / "scripts" / "e2e-run.sh", root / "e2e" / "scripts")
+            (root / "e2e" / "requirements.txt").write_text("pytest\n")
+            calls, lock = root / "calls", root / "e2e" / ".venv.lock"
+            # The suite records whether a rebuild could take the lock while it runs.
+            venv_python = (
+                "#!/bin/sh\n"
+                f'echo "python $*" >> "{calls}"\n'
+                'if [ "$2" = e2e.run ]; then\n'
+                f'  "{python3}" -c "import fcntl; fcntl.flock(open(\'{lock}\', \'a\'), '
+                f'fcntl.LOCK_EX | fcntl.LOCK_NB)" 2>/dev/null || echo leased >> "{calls}"\n'
+                "fi\n"
+            )
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            (fake_bin / "python3").write_text(
+                "#!/bin/sh\n"
+                'if [ "$1 $2" = "-m venv" ]; then\n'
+                f'  echo venv >> "{calls}"; mkdir -p "$4/bin"\n'
+                f"  cat > \"$4/bin/python\" <<'EOF'\n{venv_python}EOF\n"
+                '  chmod +x "$4/bin/python"; exit 0\n'
+                "fi\n"
+                f'exec "{python3}" "$@"\n'
+            )
+            (fake_bin / "python3").chmod(0o755)
+            old = root / "e2e" / ".venv" / "bin"
+            old.mkdir(parents=True)
+            (old / "python").write_text("#!/bin/sh\n")
+            (old / "python").chmod(0o755)
+            tools = {
+                str(Path(shutil.which(name)).parent)
+                for name in ("bash", "dirname", "cat", "rm", "mkdir", "chmod")
+            }
+            env = {
+                "PATH": os.pathsep.join([str(fake_bin), *sorted(tools)]),
+                "HOME": directory,
+                "IN_NIX_SHELL": "pure",
+            }
+            with open(lock, "a") as running_suite:
+                fcntl.flock(running_suite, fcntl.LOCK_SH)
+                process = subprocess.Popen(
+                    [shutil.which("bash"), str(root / "e2e/scripts/e2e-run.sh")],
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                )
+                try:
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        process.wait(timeout=2)
+                    self.assertFalse(calls.exists(), "venv rebuilt under a running suite")
+                finally:
+                    fcntl.flock(running_suite, fcntl.LOCK_UN)
+            output = process.communicate(timeout=30)[0]
+            self.assertEqual(process.returncode, 0, output)
+            lines = calls.read_text().splitlines()
+            self.assertEqual(lines[0], "venv")
+            self.assertEqual(lines[-2:], ["python -m e2e.run", "leased"])
 
     @unittest.skipUnless(
         importlib.util.find_spec("pytest_playwright"), "Install E2E browser dependencies"

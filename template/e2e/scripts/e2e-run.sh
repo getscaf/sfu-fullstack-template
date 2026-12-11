@@ -26,6 +26,11 @@ if [[ -n "${VIRTUAL_ENV:-}" ]]; then
 elif [[ -z "${SCAF_E2E_NO_VENV:-}" && -z "${CI:-}" ]]; then
     venv="$root/e2e/.venv"
     stamp="$venv/.scaf-e2e-requirements"
+    # A lock beside the venv serializes rebuilds. The suite keeps a shared hold
+    # through exec, so another launcher cannot clear the venv while it runs.
+    exec 9>>"$root/e2e/.venv.lock"
+    lock() { python3 -c 'import fcntl, sys; fcntl.flock(9, getattr(fcntl, sys.argv[1]))' "$1"; }
+    lock LOCK_EX
     base="$(python3 -c 'import sys; print(sys.base_prefix)')"
     # The Nix shell puts its Python packages on PYTHONPATH. Clear it so pip
     # installs every requirement into the venv and the pinned versions win.
@@ -52,6 +57,7 @@ elif [[ -z "${SCAF_E2E_NO_VENV:-}" && -z "${CI:-}" ]]; then
         # Record success last so a failed install is retried on the next run.
         echo "$expected" > "$stamp"
     fi
+    lock LOCK_SH
     python="$venv/bin/python"
 fi
 
