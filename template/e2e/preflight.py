@@ -318,6 +318,18 @@ def starter_homepage(response, nextjs):
     return isinstance(props, dict) and props.get("page") == "/"
 
 
+def wagtail_login(html):
+    """Return whether html is Wagtail's admin login, not any sign-in form."""
+    return all(
+        re.search(pattern, html)
+        for pattern in (
+            r'<body[^>]*\bid="wagtail"',
+            r'<form[^>]*\bclass="login-form"',
+            r'name="password"',
+        )
+    )
+
+
 def check_http(target, project, env):
     import httpx
 
@@ -338,7 +350,7 @@ def check_http(target, project, env):
             (
                 "Wagtail login",
                 f"{target.backend}/cms/login/",
-                lambda r: 'name="password"' in r.text,
+                lambda r: wagtail_login(r.text),
             )
         )
     auth = basic_credentials(env) if target.mode == "remote" else None

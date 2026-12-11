@@ -630,6 +630,36 @@ class E2ERunnerTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(redact(text, env), expected)
 
+    def test_wagtail_login_preflight_rejects_a_generic_sign_in_form(self):
+        project = Project(PROJECT.context, "default", False, True, False, WORKLOADS)
+        target = select_target(project, {"E2E_BASE_URL": "https://example.test"})
+        httpx = types.SimpleNamespace(Client=MagicMock(), RequestError=OSError)
+        client = httpx.Client.return_value.__enter__.return_value
+        backend = types.SimpleNamespace(status_code=200, text="OK")
+        home = types.SimpleNamespace(
+            status_code=200,
+            headers={"content-type": "text/html", "x-scaf-page": "home"},
+            text='<p class="lead">Welcome to your brand-new <a>Scaf</a>-powered Django project!</p>',
+        )
+        wagtail = (
+            '<body id="wagtail" class="login"><form class="login-form" '
+            'action="/cms/login/"><input type="password" name="password"></form>'
+        )
+        generic = '<body><form action="/sso/"><input name="password"></form></body>'
+        for body, ready in ((wagtail, True), (generic, False)):
+            with (
+                self.subTest(ready=ready),
+                patch.dict("sys.modules", {"httpx": httpx}),
+                patch("template.e2e.preflight.time.monotonic", side_effect=[0, 15]),
+            ):
+                login = types.SimpleNamespace(status_code=200, text=body)
+                client.get.side_effect = [backend, home, login]
+                if ready:
+                    check_http(target, project, {})
+                else:
+                    with self.assertRaisesRegex(PreflightError, "Wagtail login"):
+                        check_http(target, project, {})
+
     @unittest.skipUnless(
         importlib.util.find_spec("pytest_playwright"), "Install E2E browser dependencies"
     )

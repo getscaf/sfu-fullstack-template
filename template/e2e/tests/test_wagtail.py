@@ -21,7 +21,10 @@ def test_wagtail_login_is_available(open_page, backend_url):
     login = f"{backend_url}/cms/login/"
     assert page.goto(login).ok
     expect(page).to_have_url(login)
-    expect(page.locator("input[name=password]")).to_be_visible()
+    # Wagtail's own login form, not a proxy or SSO page that also asks for a password.
+    expect(
+        page.locator("body#wagtail form.login-form input[name=password]")
+    ).to_be_visible()
 
 
 @pytest.mark.skipif(
