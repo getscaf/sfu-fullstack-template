@@ -35,6 +35,7 @@ bash e2e/scripts/e2e-run.sh -- tests/test_frontend.py --headed
 pytest runs from `e2e/`, so test paths are relative to that directory, like the
 node IDs pytest prints. The runner sets `--output`, `--basetemp`,
 `--json-report-file`, `--screenshot`, and `--tracing` itself and rejects them.
+It also rejects pytest argument files (`@file`); pass the options directly.
 
 Set `E2E_BASE_URL` to test a remote HTTPS deployment. See
 [Setup and troubleshooting](SETUP.md) for remote settings.

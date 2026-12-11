@@ -484,6 +484,12 @@ def parse_arguments(argv):
     )
     mode = parser.parse_args(argv).mode
     for arg in extra:
+        if arg.startswith("@"):
+            # pytest reads @file itself, so the options inside would skip this check.
+            parser.error(
+                "pytest argument files (@file) cannot be forwarded; "
+                "pass the options directly."
+            )
         option = arg.partition("=")[0]
         if option in RUNNER_OPTIONS:
             parser.error(f"{option} cannot be passed to pytest; the runner sets it.")

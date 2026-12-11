@@ -599,6 +599,15 @@ class E2ERunnerTests(unittest.TestCase):
             e2e.parse_arguments(["--", "--headed", "-k", "output"])[1],
             ["--headed", "-k", "output"],
         )
+        # pytest expands @file itself, so its options would bypass the check.
+        for extra in (["@args.txt"], ["-k", "@args"]):
+            with (
+                self.subTest(extra=extra),
+                redirect_stderr(io.StringIO()) as stderr,
+                self.assertRaises(SystemExit),
+            ):
+                e2e.parse_arguments(["--", *extra])
+            self.assertIn("argument files", stderr.getvalue())
 
     @unittest.skipUnless(
         importlib.util.find_spec("pytest_playwright"), "Install E2E browser dependencies"
