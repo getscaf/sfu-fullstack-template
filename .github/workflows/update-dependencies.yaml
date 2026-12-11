@@ -111,23 +111,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
           PR_SHA: ${{ steps.pr.outputs.pull-request-head-sha }}
-        run: python .github/scripts/merge_dependency_pr.py wait "$GITHUB_REPOSITORY" "$PR_NUMBER" "$PR_SHA"
+          PR_BRANCH: ${{ steps.pr.outputs.pull-request-branch }}
+        run: python .github/scripts/merge_dependency_pr.py wait "$GITHUB_REPOSITORY" "$PR_NUMBER" "$PR_SHA" "$PR_BRANCH"
       - name: Generate app token for merge request
         id: merge-token
-        if: steps.checks.outcome == 'success'
+        if: steps.checks.outputs.outcome == 'ready'
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ secrets.DEPENDENCY_APP_ID }}
           private-key: ${{ secrets.DEPENDENCY_APP_PRIVATE_KEY }}
-      # One read of the PR, no polling: fails if the head changed or checks are
-      # no longer ready, so the short-lived app token never waits on checks.
+      # Recheck readiness without polling and guard the request by the original SHA.
       - name: Request protected auto-merge
-        if: steps.checks.outcome == 'success'
+        if: steps.checks.outputs.outcome == 'ready'
         env:
           GH_TOKEN: ${{ steps.merge-token.outputs.token }}
           PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
           PR_SHA: ${{ steps.pr.outputs.pull-request-head-sha }}
-        run: python .github/scripts/merge_dependency_pr.py merge "$GITHUB_REPOSITORY" "$PR_NUMBER" "$PR_SHA"
+          PR_BRANCH: ${{ steps.pr.outputs.pull-request-branch }}
+        run: |
+          gh --version
+          python .github/scripts/merge_dependency_pr.py merge "$GITHUB_REPOSITORY" "$PR_NUMBER" "$PR_SHA" "$PR_BRANCH"
 
   notify-failure:
     needs: update
