@@ -661,52 +661,59 @@ class E2ERunnerTests(unittest.TestCase):
                     with self.assertRaisesRegex(PreflightError, "Wagtail login"):
                         check_http(target, project, {})
 
-    def test_launcher_does_not_rebuild_the_venv_while_a_suite_uses_it(self):
+    def launcher_sandbox(self, root):
+        """Copy the launcher beside a fake python3 whose venvs log their calls."""
         python3 = shutil.which("python3")
+        (root / "e2e" / "scripts").mkdir(parents=True)
+        shutil.copy(e2e.E2E_DIR / "scripts" / "e2e-run.sh", root / "e2e" / "scripts")
+        (root / "e2e" / "requirements.txt").write_text("pytest\n")
+        calls, lock = root / "calls", root / "e2e" / ".venv.lock"
+        # The suite records whether a rebuild could take the lock while it runs.
+        venv_python = (
+            "#!/bin/sh\n"
+            f'echo "python $*" >> "{calls}"\n'
+            'if [ "$2" = e2e.run ]; then\n'
+            f'  "{python3}" -c "import fcntl; fcntl.flock(open(\'{lock}\', \'a\'), '
+            f'fcntl.LOCK_EX | fcntl.LOCK_NB)" 2>/dev/null || echo leased >> "{calls}"\n'
+            "fi\n"
+        )
+        fake_bin = root / "bin"
+        fake_bin.mkdir()
+        (fake_bin / "python3").write_text(
+            "#!/bin/sh\n"
+            'if [ "$1 $2" = "-m venv" ]; then\n'
+            f'  echo venv >> "{calls}"; mkdir -p "$4/bin"\n'
+            f"  cat > \"$4/bin/python\" <<'EOF'\n{venv_python}EOF\n"
+            '  chmod +x "$4/bin/python"; exit 0\n'
+            "fi\n"
+            f'exec "{python3}" "$@"\n'
+        )
+        (fake_bin / "python3").chmod(0o755)
+        tools = {
+            str(Path(shutil.which(name)).parent)
+            for name in ("bash", "dirname", "cat", "rm", "mkdir", "chmod", "touch")
+        }
+        env = {
+            "PATH": os.pathsep.join([str(fake_bin), *sorted(tools)]),
+            "HOME": str(root),
+            "IN_NIX_SHELL": "pure",
+        }
+        command = [shutil.which("bash"), str(root / "e2e/scripts/e2e-run.sh")]
+        return command, env, calls, lock
+
+    def test_launcher_does_not_rebuild_the_venv_while_a_suite_uses_it(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "e2e" / "scripts").mkdir(parents=True)
-            shutil.copy(e2e.E2E_DIR / "scripts" / "e2e-run.sh", root / "e2e" / "scripts")
-            (root / "e2e" / "requirements.txt").write_text("pytest\n")
-            calls, lock = root / "calls", root / "e2e" / ".venv.lock"
-            # The suite records whether a rebuild could take the lock while it runs.
-            venv_python = (
-                "#!/bin/sh\n"
-                f'echo "python $*" >> "{calls}"\n'
-                'if [ "$2" = e2e.run ]; then\n'
-                f'  "{python3}" -c "import fcntl; fcntl.flock(open(\'{lock}\', \'a\'), '
-                f'fcntl.LOCK_EX | fcntl.LOCK_NB)" 2>/dev/null || echo leased >> "{calls}"\n'
-                "fi\n"
-            )
-            fake_bin = root / "bin"
-            fake_bin.mkdir()
-            (fake_bin / "python3").write_text(
-                "#!/bin/sh\n"
-                'if [ "$1 $2" = "-m venv" ]; then\n'
-                f'  echo venv >> "{calls}"; mkdir -p "$4/bin"\n'
-                f"  cat > \"$4/bin/python\" <<'EOF'\n{venv_python}EOF\n"
-                '  chmod +x "$4/bin/python"; exit 0\n'
-                "fi\n"
-                f'exec "{python3}" "$@"\n'
-            )
-            (fake_bin / "python3").chmod(0o755)
-            old = root / "e2e" / ".venv" / "bin"
-            old.mkdir(parents=True)
-            (old / "python").write_text("#!/bin/sh\n")
-            (old / "python").chmod(0o755)
-            tools = {
-                str(Path(shutil.which(name)).parent)
-                for name in ("bash", "dirname", "cat", "rm", "mkdir", "chmod")
-            }
-            env = {
-                "PATH": os.pathsep.join([str(fake_bin), *sorted(tools)]),
-                "HOME": directory,
-                "IN_NIX_SHELL": "pure",
-            }
+            command, env, calls, lock = self.launcher_sandbox(root)
+            old = root / "e2e" / ".venv"
+            (old / "bin").mkdir(parents=True)
+            (old / "bin" / "python").write_text("#!/bin/sh\n")
+            (old / "bin" / "python").chmod(0o755)
+            (old / ".scaf-e2e-venv").touch()  # created by the launcher, but stale
             with open(lock, "a") as running_suite:
                 fcntl.flock(running_suite, fcntl.LOCK_SH)
                 process = subprocess.Popen(
-                    [shutil.which("bash"), str(root / "e2e/scripts/e2e-run.sh")],
+                    command,
                     env=env,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
@@ -720,9 +727,46 @@ class E2ERunnerTests(unittest.TestCase):
                     fcntl.flock(running_suite, fcntl.LOCK_UN)
             output = process.communicate(timeout=30)[0]
             self.assertEqual(process.returncode, 0, output)
+            self.assertIn("waiting", output)
             lines = calls.read_text().splitlines()
             self.assertEqual(lines[0], "venv")
             self.assertEqual(lines[-2:], ["python -m e2e.run", "leased"])
+
+    def test_warm_launcher_starts_beside_a_running_suite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            command, env, calls, lock = self.launcher_sandbox(root)
+            first = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(first.returncode, 0, first.stderr)
+            with open(lock, "a") as running_suite:
+                fcntl.flock(running_suite, fcntl.LOCK_SH)
+                second = subprocess.run(
+                    command, env=env, capture_output=True, text=True, timeout=10
+                )
+            self.assertEqual(second.returncode, 0, second.stderr)
+            self.assertEqual(calls.read_text().splitlines().count("venv"), 1)
+
+    def test_launcher_never_clears_a_directory_it_does_not_own(self):
+        for kind in ("symlink", "unowned"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                command, env, calls, lock = self.launcher_sandbox(root)
+                other = root / "other"
+                other.mkdir()
+                (other / "keep.txt").write_text("keep")
+                venv = root / "e2e" / ".venv"
+                if kind == "symlink":
+                    venv.symlink_to(other, target_is_directory=True)
+                else:
+                    shutil.copytree(other, venv)
+                result = subprocess.run(
+                    command, env=env, capture_output=True, text=True, timeout=30
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("e2e/.venv", result.stderr)
+                self.assertFalse(calls.exists())
+                self.assertEqual((other / "keep.txt").read_text(), "keep")
+                self.assertEqual((venv / "keep.txt").read_text(), "keep")
 
     @unittest.skipUnless(
         importlib.util.find_spec("pytest_playwright"), "Install E2E browser dependencies"

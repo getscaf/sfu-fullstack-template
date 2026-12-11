@@ -26,11 +26,21 @@ if [[ -n "${VIRTUAL_ENV:-}" ]]; then
 elif [[ -z "${SCAF_E2E_NO_VENV:-}" && -z "${CI:-}" ]]; then
     venv="$root/e2e/.venv"
     stamp="$venv/.scaf-e2e-requirements"
-    # A lock beside the venv serializes rebuilds. The suite keeps a shared hold
-    # through exec, so another launcher cannot clear the venv while it runs.
+    owner="$venv/.scaf-e2e-venv"
+    # Runs share a lock beside the venv. A running suite keeps a shared hold
+    # through exec, so a rebuild, which needs an exclusive hold, waits for it.
     exec 9>>"$root/e2e/.venv.lock"
-    lock() { python3 -c 'import fcntl, sys; fcntl.flock(9, getattr(fcntl, sys.argv[1]))' "$1"; }
-    lock LOCK_EX
+    lock() {
+        python3 - "$1" <<'PY'
+import fcntl, sys
+operation = getattr(fcntl, sys.argv[1])
+try:
+    fcntl.flock(9, operation | fcntl.LOCK_NB)
+except BlockingIOError:
+    print("E2E: waiting for another E2E run that uses e2e/.venv", file=sys.stderr)
+    fcntl.flock(9, operation)
+PY
+    }
     base="$(python3 -c 'import sys; print(sys.base_prefix)')"
     # The Nix shell puts its Python packages on PYTHONPATH. Clear it so pip
     # installs every requirement into the venv and the pinned versions win.
@@ -43,21 +53,41 @@ elif [[ -z "${SCAF_E2E_NO_VENV:-}" && -z "${CI:-}" ]]; then
             cat e2e/requirements.txt
         } | python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())'
     )"
-    if [[ ! -x "$venv/bin/python" || "$(cat "$stamp" 2>/dev/null)" != "$expected" ]]; then
-        echo "E2E: installing e2e/requirements.txt into e2e/.venv" >&2
-        rm -f "$stamp"
-        python3 -m venv --clear "$venv"
-        "$venv/bin/python" -m pip install --quiet --disable-pip-version-check \
-            -r e2e/requirements.txt
-        if [[ -z "${IN_NIX_SHELL:-}" ]]; then
-            # Nix provides a pinned Chromium; elsewhere Playwright downloads one.
-            echo "E2E: installing Playwright Chromium" >&2
-            "$venv/bin/python" -m playwright install chromium
-        fi
-        # Record success last so a failed install is retried on the next run.
-        echo "$expected" > "$stamp"
-    fi
+    ready() {
+        [[ ! -L "$venv" && -x "$venv/bin/python" && "$(cat "$stamp" 2>/dev/null)" == "$expected" ]]
+    }
+    # Check under a shared hold, so warm runs start side by side. Rebuild only
+    # under an exclusive hold, then check again under a new shared hold.
     lock LOCK_SH
+    while ! ready; do
+        lock LOCK_UN
+        lock LOCK_EX
+        if ! ready; then
+            # Never clear a directory this launcher did not create: venv
+            # --clear would empty a symlink's target or someone else's files.
+            if [[ -L "$venv" ]] || [[ -e "$venv" && ! -e "$owner" && ! -e "$stamp" ]]; then
+                echo "E2E: e2e/.venv is a symlink or was not created by this launcher," \
+                    "so it will not be cleared. Move it aside, or activate it and" \
+                    "rerun with SCAF_E2E_NO_VENV=1." >&2
+                exit 1
+            fi
+            echo "E2E: installing e2e/requirements.txt into e2e/.venv" >&2
+            rm -f "$stamp"
+            python3 -m venv --clear "$venv"
+            touch "$owner"
+            "$venv/bin/python" -m pip install --quiet --disable-pip-version-check \
+                -r e2e/requirements.txt
+            if [[ -z "${IN_NIX_SHELL:-}" ]]; then
+                # Nix provides a pinned Chromium; elsewhere Playwright downloads one.
+                echo "E2E: installing Playwright Chromium" >&2
+                "$venv/bin/python" -m playwright install chromium
+            fi
+            # Record success last so a failed install is retried on the next run.
+            echo "$expected" > "$stamp"
+        fi
+        lock LOCK_UN
+        lock LOCK_SH
+    done
     python="$venv/bin/python"
 fi
 

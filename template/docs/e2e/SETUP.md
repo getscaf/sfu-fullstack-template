@@ -4,7 +4,9 @@ Follow the [Quickstart](QUICKSTART.md) from the generated project’s root.
 `make e2e-test` and `bash e2e/scripts/e2e-run.sh` prepare the Nix shell and
 `e2e/.venv` themselves. The launcher skips both when a virtual environment is
 already active or `CI` is set. Set `SCAF_E2E_NO_NIX=1` or `SCAF_E2E_NO_VENV=1`
-to skip only one of them.
+to skip only one of them. The launcher rebuilds only an `e2e/.venv` it
+created. It stops if `e2e/.venv` is a symlink or another tool's directory, so
+move that aside or activate it and set `SCAF_E2E_NO_VENV=1`.
 
 ## Targets and preflight
 
