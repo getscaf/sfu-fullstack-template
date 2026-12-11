@@ -23,11 +23,28 @@ SECRET_VARIABLES = (
 
 
 def redact(text, env):
-    """Replace each configured credential in text."""
+    """Replace each configured credential in text.
+
+    Matches are found in the original text and merged, so a credential that
+    contains or overlaps another is still hidden in full.
+    """
+    hidden = [False] * len(text)
     for name in SECRET_VARIABLES:
-        if secret := env.get(name):
-            text = text.replace(secret, "[redacted]")
-    return text
+        if not (secret := env.get(name)):
+            continue
+        start = text.find(secret)
+        while start != -1:
+            hidden[start : start + len(secret)] = [True] * len(secret)
+            start = text.find(secret, start + 1)
+    if not any(hidden):
+        return text
+    parts = []
+    for index, character in enumerate(text):
+        if not hidden[index]:
+            parts.append(character)
+        elif index == 0 or not hidden[index - 1]:
+            parts.append("[redacted]")
+    return "".join(parts)
 
 
 @dataclass(frozen=True)

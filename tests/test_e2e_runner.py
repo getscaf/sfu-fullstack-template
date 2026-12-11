@@ -609,6 +609,27 @@ class E2ERunnerTests(unittest.TestCase):
                 e2e.parse_arguments(["--", *extra])
             self.assertIn("argument files", stderr.getvalue())
 
+    def test_redaction_covers_credentials_that_contain_each_other(self):
+        from template.e2e.targets import redact
+
+        for env, text, expected in (
+            (
+                {
+                    "E2E_BASIC_AUTH_USERNAME": "synthetic-user",
+                    "E2E_BASIC_AUTH_PASSWORD": "leading-synthetic-user-trailing",
+                },
+                "pw=leading-synthetic-user-trailing user=synthetic-user",
+                "pw=[redacted] user=[redacted]",
+            ),
+            (
+                {"E2E_WAGTAIL_USERNAME": "abcd", "E2E_WAGTAIL_PASSWORD": "cdef"},
+                "xabcdefx",
+                "x[redacted]x",
+            ),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(redact(text, env), expected)
+
     @unittest.skipUnless(
         importlib.util.find_spec("pytest_playwright"), "Install E2E browser dependencies"
     )
