@@ -54,7 +54,9 @@ class TemplateWorkflowTests(unittest.TestCase):
             if "bash e2e/scripts/e2e-run.sh" in step.get("run", "")
         )
         self.assertNotIn("if", existing)
-        self.assertNotIn("if", disposable)
+        # A failed existing-stack run must not hide the disposable result.
+        self.assertIn("!cancelled()", disposable["if"])
+        self.assertIn(f"steps.{existing['id']}.outcome", disposable["if"])
         self.assertLess(steps.index(existing), steps.index(disposable))
 
 

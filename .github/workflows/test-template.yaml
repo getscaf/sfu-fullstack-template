@@ -176,10 +176,14 @@ jobs:
         run: python -m unittest tests.test_e2e_failure_artifacts
 
       - name: Run E2E on the development Tilt stack
+        id: existing_e2e
         working-directory: test-project
         run: bash ../.github/scripts/test-existing-tilt-e2e.sh
 
+      # Run whenever setup succeeded, so an existing-stack failure does not hide
+      # the disposable result. The job still fails if either mode fails.
       - name: Run E2E in disposable kind
+        if: ${{ !cancelled() && steps.existing_e2e.outcome != 'skipped' }}
         working-directory: test-project
         run: bash e2e/scripts/e2e-run.sh --disposable
 
