@@ -1,5 +1,9 @@
 # Project Documentation
 
+Use the [browser E2E quickstart](e2e/QUICKSTART.md) for local and remote
+verification. [E2E setup and troubleshooting](e2e/SETUP.md) covers visual
+evidence, reports, and fixture cleanup.
+
 You are encouraged to add in this directory all documentation
 useful for others (and you in future) to understand better
 how the project work and to help developers to prepare their environment.

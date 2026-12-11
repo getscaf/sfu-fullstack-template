@@ -1,0 +1,129 @@
+"""Capture requested screenshots and promote them after a successful run."""
+
+import fcntl
+import json
+import os
+import re
+import shutil
+import tempfile
+from functools import lru_cache
+from pathlib import Path
+
+from .targets import PreflightError
+
+
+def validate_name(name):
+    if len(name) > 80 or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
+        raise PreflightError("Screenshot names must be short, lowercase kebab-case.")
+
+
+def parse_allowlist(value):
+    if not value.strip():
+        return ()
+    names = tuple(part.strip() for part in value.split(","))
+    for name in names:
+        validate_name(name)
+    if len(set(names)) != len(names):
+        raise PreflightError(
+            "List each requested screenshot only once in E2E_SCREENSHOTS."
+        )
+    return names
+
+
+@lru_cache(maxsize=1)
+def requested_captures():
+    return frozenset(os.environ.get("SCAF_E2E_CAPTURE_NAMES", "").split(",")) - {""}
+
+
+def capture_screen(page, name):
+    validate_name(name)
+    if name not in requested_captures():
+        return
+    directory = Path(os.environ["SCAF_E2E_REPORT_DIR"]) / "screenshots"
+    directory.mkdir(exist_ok=True)
+    path = directory / f"{name}.png"
+    with path.open("xb") as output:
+        page.wait_for_function("document.fonts.status === 'loaded'", timeout=10_000)
+        output.write(
+            page.screenshot(
+                animations="disabled",
+                caret="hide",
+                scale="css",
+                timeout=10_000,
+                style="nextjs-portal, #djDebug { display: none !important; }",
+            )
+        )
+
+
+def promote(report, requested, destination):
+    if not requested:
+        return
+    names = [f"{name}.png" for name in requested]
+    source = report / "screenshots"
+    missing = [name for name in names if not (source / name).is_file()]
+    if missing:
+        raise PreflightError(
+            f"Requested screenshots were not captured: {', '.join(missing)}."
+        )
+    destination.mkdir(parents=True, exist_ok=True)
+    lock_path = report.parent / "screenshot-promotion.lock"
+    with lock_path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if any(destination.glob(".scaf-e2e-*")):
+            raise PreflightError(
+                "Follow the screenshot recovery instructions in docs/e2e/SETUP.md first."
+            )
+        staged_promotion(source, destination, names)
+    print("Saved screenshots:", flush=True)
+    for name in names:
+        print(f"  {destination / name}", flush=True)
+
+
+def staged_promotion(source, destination, names):
+    stage = Path(tempfile.mkdtemp(prefix=".scaf-e2e-", dir=destination))
+    pending, backup = stage / "new", stage / "backup"
+    changed = []
+    preserve_stage = False
+    try:
+        pending.mkdir()
+        backup.mkdir()
+        for name in names:
+            shutil.copyfile(source / name, pending / name)
+            prior = destination / name
+            if prior.is_symlink() or (prior.exists() and not prior.is_file()):
+                raise PreflightError(
+                    "Replace non-file screenshot destinations before capturing."
+                )
+            if prior.is_file():
+                shutil.copy2(prior, backup / name)
+        manifest = pending / "manifest.json"
+        manifest.write_text(json.dumps(names), encoding="utf-8")
+        os.replace(manifest, stage / manifest.name)
+        for name in names:
+            # Record intent before replacement so a handled signal cannot hide a change.
+            changed.append(name)
+            os.replace(pending / name, destination / name)
+    except (OSError, KeyboardInterrupt):
+        preserve_stage = True
+        try:
+            for name in reversed(changed):
+                prior = backup / name
+                if prior.is_file():
+                    shutil.copy2(prior, pending / name)
+                    os.replace(pending / name, destination / name)
+                else:
+                    (destination / name).unlink(missing_ok=True)
+        except (OSError, KeyboardInterrupt):
+            raise PreflightError(
+                f"Recover the previous screenshots using {stage}."
+            ) from None
+        preserve_stage = False
+        raise
+    finally:
+        if not preserve_stage:
+            discarded = stage.with_name(
+                ".scaf-e2e-discard-" + stage.name.removeprefix(".scaf-e2e-")
+            )
+            # Keep the backups intact until the stage can only be discarded.
+            os.replace(stage, discarded)
+            shutil.rmtree(discarded)
