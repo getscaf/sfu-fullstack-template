@@ -647,9 +647,19 @@ class E2ERunnerTests(unittest.TestCase):
             'action="/cms/login/"><input type="password" name="password"></form>'
         )
         generic = '<body><form action="/sso/"><input name="password"></form></body>'
-        for body, ready in ((wagtail, True), (generic, False)):
+        lookalike = (
+            '<body data-id="wagtail"><form data-class="login-form" action="/cms/login/">'
+            '<input name="password"></form></body>'
+        )
+        foreign = wagtail.replace('action="/cms/login/"', 'action="https://sso.test/login/"')
+        for body, ready in (
+            (wagtail, True),
+            (generic, False),
+            (lookalike, False),
+            (foreign, False),
+        ):
             with (
-                self.subTest(ready=ready),
+                self.subTest(body=body),
                 patch.dict("sys.modules", {"httpx": httpx}),
                 patch("template.e2e.preflight.time.monotonic", side_effect=[0, 15]),
             ):

@@ -6,8 +6,9 @@ import re
 import socket
 import subprocess
 import time
+from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from .targets import PreflightError, basic_credentials
 
@@ -318,16 +319,42 @@ def starter_homepage(response, nextjs):
     return isinstance(props, dict) and props.get("page") == "/"
 
 
-def wagtail_login(html):
-    """Return whether html is Wagtail's admin login, not any sign-in form."""
-    return all(
-        re.search(pattern, html)
-        for pattern in (
-            r'<body[^>]*\bid="wagtail"',
-            r'<form[^>]*\bclass="login-form"',
-            r'name="password"',
-        )
-    )
+class LoginForms(HTMLParser):
+    """Collect login-form actions that have a password field, inside body#wagtail."""
+
+    def __init__(self):
+        super().__init__()
+        self.wagtail = False
+        self.form = None
+        self.forms = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "body":
+            self.wagtail = attrs.get("id") == "wagtail"
+        elif tag == "form":
+            classes = (attrs.get("class") or "").split()
+            self.form = attrs if self.wagtail and "login-form" in classes else None
+        elif tag == "input" and self.form is not None:
+            if attrs.get("name") == "password":
+                self.forms.append(self.form.get("action") or "")
+                self.form = None
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.form = None
+
+
+def wagtail_login(html, login_url):
+    """Return whether html is Wagtail's admin login, not any sign-in form.
+
+    The page needs exactly one Wagtail login form with a password field, and
+    that form must post back to login_url.
+    """
+    parser = LoginForms()
+    parser.feed(html)
+    parser.close()
+    return len(parser.forms) == 1 and urljoin(login_url, parser.forms[0]) == login_url
 
 
 def check_http(target, project, env):
@@ -350,7 +377,7 @@ def check_http(target, project, env):
             (
                 "Wagtail login",
                 f"{target.backend}/cms/login/",
-                lambda r: wagtail_login(r.text),
+                lambda r: wagtail_login(r.text, f"{target.backend}/cms/login/"),
             )
         )
     auth = basic_credentials(env) if target.mode == "remote" else None

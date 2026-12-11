@@ -16,15 +16,28 @@ pytestmark = [
 ]
 
 
+def wagtail_login_form(page, login_url):
+    """Return Wagtail's own login form, checked before any credential is typed.
+
+    A proxy or SSO page can also ask for a password, so require exactly one
+    Wagtail login form that posts back to the backend's login URL.
+    """
+    form = page.locator("body#wagtail form.login-form").filter(
+        has=page.locator("input[name=password]")
+    )
+    expect(form).to_have_count(1)
+    action = form.evaluate("form => form.action")
+    assert action == login_url, f"Login form posts to {action}, not {login_url}"
+    return form
+
+
 def test_wagtail_login_is_available(open_page, backend_url):
     page = open_page(backend_url)
     login = f"{backend_url}/cms/login/"
     assert page.goto(login).ok
     expect(page).to_have_url(login)
-    # Wagtail's own login form, not a proxy or SSO page that also asks for a password.
-    expect(
-        page.locator("body#wagtail form.login-form input[name=password]")
-    ).to_be_visible()
+    form = wagtail_login_form(page, login)
+    expect(form.locator("input[name=password]")).to_be_visible()
 
 
 @pytest.mark.skipif(
@@ -52,9 +65,10 @@ def test_editor_publishes_updated_intro(open_page, backend_url, public_url, next
     editor = open_page(backend_url)
     assert editor.goto(login_page).ok
     expect(editor).to_have_url(login_page)
-    editor.locator("input[name=username]").fill(os.environ["E2E_WAGTAIL_USERNAME"])
-    editor.locator("input[name=password]").fill(os.environ["E2E_WAGTAIL_PASSWORD"])
-    editor.get_by_role("button", name="Sign in", exact=True).click()
+    form = wagtail_login_form(editor, login_page)
+    form.locator("input[name=username]").fill(os.environ["E2E_WAGTAIL_USERNAME"])
+    form.locator("input[name=password]").fill(os.environ["E2E_WAGTAIL_PASSWORD"])
+    form.get_by_role("button", name="Sign in", exact=True).click()
 
     assert editor.goto(edit_page).ok
     expect(editor).to_have_url(edit_page)
