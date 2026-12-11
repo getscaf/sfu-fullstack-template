@@ -47,12 +47,11 @@ if [[ -n "${VIRTUAL_ENV:-}" ]]; then
 elif [[ -z "${SCAF_E2E_NO_VENV:-}" && -z "${CI:-}" ]]; then
     stamp="$venv/.scaf-e2e-requirements"
     owner="$venv/.scaf-e2e-venv"
-    # venv --clear empties the directory, so an interrupted build loses the
-    # marker inside it. The claim beside it names the directory by inode.
-    claim="$root/e2e/.venv.claim"
-    inode() { python3 -c 'import os, sys; s = os.lstat(sys.argv[1]); print(s.st_dev, s.st_ino)' "$venv"; }
+    # The launcher marks the venv it creates before building it, and keeps the
+    # marker when it clears the venv, so an interrupted build can be retried.
+    # Only a marked or empty directory is ever cleared.
     owned() {
-        [[ -e "$owner" || -e "$stamp" ]] || [[ -f "$claim" && "$(cat "$claim")" == "$(inode)" ]]
+        [[ -e "$owner" || -e "$stamp" ]] || [[ -d "$venv" && -z "$(ls -A "$venv")" ]]
     }
     exec 9>>"$root/e2e/.venv.lock"
     base="$(python3 -c 'import sys; print(sys.base_prefix)')"
@@ -88,9 +87,20 @@ elif [[ -z "${SCAF_E2E_NO_VENV:-}" && -z "${CI:-}" ]]; then
             echo "E2E: installing e2e/requirements.txt into e2e/.venv" >&2
             rm -f "$stamp"
             mkdir -p "$venv"
-            inode > "$claim"
-            python3 -m venv --clear "$venv"
             touch "$owner"
+            # Clear everything but the marker; venv --clear would remove it too.
+            python3 - "$venv" "$owner" <<'PY'
+import os, shutil, sys
+venv, owner = sys.argv[1:]
+for entry in os.scandir(venv):
+    if entry.path == owner:
+        continue
+    if entry.is_dir(follow_symlinks=False):
+        shutil.rmtree(entry.path)
+    else:
+        os.unlink(entry.path)
+PY
+            python3 -m venv "$venv"
             "$venv/bin/python" -m pip install --quiet --disable-pip-version-check \
                 -r e2e/requirements.txt
             if [[ -z "${IN_NIX_SHELL:-}" ]]; then

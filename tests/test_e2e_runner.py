@@ -710,9 +710,12 @@ class E2ERunnerTests(unittest.TestCase):
         (fake_bin / "python3").write_text(
             "#!/bin/sh\n"
             'if [ "$1 $2" = "-m venv" ]; then\n'
-            f'  echo venv >> "{calls}"; mkdir -p "$4/bin"\n'
-            f"  cat > \"$4/bin/python\" <<'EOF'\n{venv_python}EOF\n"
-            '  chmod +x "$4/bin/python"; exit 0\n'
+            '  for dir; do :; done\n'
+            # Like the real command, --clear empties the target directory.
+            '  case " $* " in *" --clear "*) rm -rf "$dir"/* "$dir"/.[!.]*;; esac\n'
+            f'  echo venv >> "{calls}"; mkdir -p "$dir/bin"\n'
+            f"  cat > \"$dir/bin/python\" <<'EOF'\n{venv_python}EOF\n"
+            '  chmod +x "$dir/bin/python"; exit 0\n'
             "fi\n"
             f'exec "{python3}" "$@"\n'
         )
@@ -793,13 +796,12 @@ class E2ERunnerTests(unittest.TestCase):
             fake = root / "bin" / "python3"
             interrupt = root / "interrupt"
             interrupt.touch()
-            # Fail once after venv --clear has emptied the directory.
+            # Fail once, after any clearing, as an interrupted build would.
             fake.write_text(
                 fake.read_text().replace(
-                    'if [ "$1 $2" = "-m venv" ]; then\n',
-                    'if [ "$1 $2" = "-m venv" ]; then\n'
+                    '  echo venv >> ',
                     f'  if [ -e "{interrupt}" ]; then rm "{interrupt}"; '
-                    'mkdir -p "$4"; exit 1; fi\n',
+                    'mkdir -p "$dir"; exit 1; fi\n  echo venv >> ',
                     1,
                 )
             )
@@ -808,6 +810,34 @@ class E2ERunnerTests(unittest.TestCase):
             second = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
             self.assertEqual(second.returncode, 0, second.stderr)
             self.assertIn("venv", calls.read_text().splitlines())
+
+    def test_launcher_adopts_only_an_empty_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            command, env, calls, lock = self.launcher_sandbox(root)
+            (root / "e2e" / ".venv").mkdir()
+            result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("venv", calls.read_text().splitlines())
+
+    def test_launcher_refuses_a_foreign_directory_in_place_of_its_venv(self):
+        """A replacement at the same path, even reusing the inode, is not owned."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            command, env, calls, lock = self.launcher_sandbox(root)
+            first = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(first.returncode, 0, first.stderr)
+            venv = root / "e2e" / ".venv"
+            # Keep the directory, and so its device and inode, but replace its contents.
+            for entry in venv.iterdir():
+                shutil.rmtree(entry) if entry.is_dir() else entry.unlink()
+            (venv / "keep.txt").write_text("keep")
+            calls.unlink()
+            result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("not created by this launcher", result.stderr)
+            self.assertEqual((venv / "keep.txt").read_text(), "keep")
+            self.assertFalse(calls.exists())
 
     def test_launcher_never_clears_a_directory_it_does_not_own(self):
         for kind in ("symlink", "symlink to a stamped venv", "unowned"):
