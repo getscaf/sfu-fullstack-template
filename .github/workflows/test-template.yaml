@@ -173,7 +173,7 @@ jobs:
 
       - name: Verify Playwright failure artifacts
         if: matrix.nextjs && matrix.wagtail
-        run: python -m unittest tests.test_e2e_failure_artifacts
+        run: python -m unittest tests.test_e2e_failure_artifacts tests.test_e2e_login_guard
 
       - name: Run E2E on the development Tilt stack
         id: existing_e2e

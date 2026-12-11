@@ -358,9 +358,14 @@ class LoginForms(HTMLParser):
 
 
 def posts_to(attrs, method_key, action_key, login_url, default_method, default_action):
-    method = (attrs.get(method_key) or default_method).lower()
-    action = urljoin(login_url, attrs.get(action_key) or default_action)
-    return method == "post" and action == login_url
+    """Return whether these attributes submit with POST to login_url.
+
+    A present override counts even when empty: browsers treat an empty or
+    invalid method as GET, and an empty action as the page's own URL.
+    """
+    method = (attrs[method_key] or "") if method_key in attrs else default_method
+    action = (attrs[action_key] or "") if action_key in attrs else default_action
+    return method.lower() == "post" and urljoin(login_url, action) == login_url
 
 
 def wagtail_login(html, login_url):
@@ -385,7 +390,7 @@ def wagtail_login(html, login_url):
             "formmethod",
             "formaction",
             login_url,
-            form["method"],
+            form.get("method") or "get",
             form.get("action") or "",
         )
         for button in forms[0]["submitters"]

@@ -29,15 +29,19 @@ def wagtail_login_form(page, login_url):
     expect(form).to_have_count(1)
     button = form.get_by_role("button", name="Sign in", exact=True)
     expect(button).to_have_count(1)
+    # A present override counts even when empty: Chromium treats an empty or
+    # invalid formmethod as GET, and an empty formaction as the page's URL.
     owned, method, action = button.evaluate("""button => {
             const form = button.form;
+            const own = (name) => button.hasAttribute(name);
             const formaction = button.getAttribute("formaction");
             return [
                 Boolean(form && form.matches("body#wagtail form.login-form")),
-                (button.getAttribute("formmethod") || (form ? form.method : "get"))
-                    .toLowerCase(),
-                formaction
-                    ? new URL(formaction, document.baseURI).href
+                own("formmethod")
+                    ? button.formMethod
+                    : form ? form.method : "get",
+                own("formaction")
+                    ? formaction ? new URL(formaction, document.baseURI).href : document.URL
                     : form ? form.action : "",
             ];
         }""")

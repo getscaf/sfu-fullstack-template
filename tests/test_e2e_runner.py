@@ -664,6 +664,8 @@ class E2ERunnerTests(unittest.TestCase):
         # A GET submission would put the credentials in the request URL.
         no_method = wagtail.replace(' method="post"', "")
         get_button = wagtail.replace('type="submit"', 'type="submit" formmethod="get"')
+        # A present but empty formmethod is invalid, so browsers submit with GET.
+        empty_button = wagtail.replace('type="submit"', 'type="submit" formmethod=""')
         moved_button = wagtail.replace(
             'type="submit"', 'type="submit" formaction="https://sso.test/"'
         )
@@ -674,6 +676,7 @@ class E2ERunnerTests(unittest.TestCase):
             (foreign, False),
             (no_method, False),
             (get_button, False),
+            (empty_button, False),
             (moved_button, False),
         ):
             with (
