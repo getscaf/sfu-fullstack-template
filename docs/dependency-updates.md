@@ -88,25 +88,44 @@ minutes and verifies that the PR still has the expected head commit on every
 poll. It waits for both named checks and all other reported checks to succeed.
 Missing or pending checks keep it waiting. Failed, skipped, cancelled,
 timed-out, or other non-success conclusions fail the stream and leave the PR
-open. A changed head aborts the attempt; results from an earlier commit cannot
-authorize the new head.
+open. If checks are still pending after five minutes, the gate looks up runs
+for both validation workflows on the expected commit and branch. A missing
+run fails the stream with a rerun instruction. Queued or running validation
+can continue under the 90-minute limit.
 
-After the checks pass, the gate requests
+At the first head mismatch, the read-only gate gives GitHub up to 30 seconds
+to report the expected SHA. If the mismatch persists, it reads the automation
+branch's Git ref and then fetches the PR again. Agreement on the expected SHA
+resumes check gating. Agreement on a different SHA for the same open PR and
+branch marks the job's update as superseded. The gate logs both SHAs in a
+warning and ends the stream successfully without minting a merge token.
+If the branch already points to the expected commit and the PR still reports
+another SHA, the gate reports a PR synchronization failure and asks for a
+rerun. Other inconsistent reads, a missing ref, or an unexpected PR identity
+or state also fail the stream. An already-merged expected head ends the stream
+successfully.
+
+After the checks pass, the job mints a fresh app token and rechecks readiness
+once before requesting
 `gh pr merge --auto --squash --match-head-commit <sha>`. It does not request
-administrator bypass. GitHub enforces required reviews, up-to-date branches,
-merge queues, and other protections. A successful request may defer the merge
-until a review or updated base is available. Since both runtime PRs touch
-Bitbucket CI, an up-to-date-branch rule may defer one after the other merges;
-the next nightly refresh updates it. Failure to request auto-merge fails the
-job.
+administrator bypass. If the precheck finds a different head or GitHub
+explicitly rejects the guarded command because the head changed, the job
+checks the Git ref and PR again for a confirmed replacement. Confirmed
+supersession ends the stream successfully. Unconfirmed races and other merge
+errors fail the stream. Any replacement commit needs its own validation.
+
+GitHub enforces required reviews, up-to-date branches, merge queues, and other
+protections. A successful request may defer the merge until a review or updated
+base is available. Since both runtime PRs touch Bitbucket CI, an up-to-date-branch
+rule may defer one after the other merges. The next nightly refresh updates it.
 
 A separate notification job runs after the matrix and alerts Slack if an
 update job fails or is cancelled, including failures during checkout, setup,
 resolution, PR creation, check polling, or the merge request. Alerts identify
 the repository and link to the workflow run. Slack delivery errors fail the
-notification step (`errors: true`). Successful runs send no alert. The separate
-02:00 UTC Test template schedule retains its failure alert and sends no success
-alert.
+notification step (`errors: true`). Supersession alone sends no alert. The
+separate 02:00 UTC Test template schedule retains its failure alert and sends no
+success alert.
 
 ## Local maintenance and validation
 
@@ -182,15 +201,25 @@ configured GitHub Actions run is needed to verify the following behavior:
 - Cause a PR check to fail and confirm the PR stays open, no merge request is
   made, and Slack receives an alert with the repository and run link. Exercise
   setup or resolution failure as well as a failed check.
-- Change a PR head during polling and confirm the earlier commit's checks
-  cannot authorize the replacement commit.
-- Confirm missing or pending checks wait and non-success conclusions fail,
-  including additional checks outside the two named required checks.
+- Use a maintainer-approved disposable PR with matching branch protections.
+  Change its head during polling and confirm the stream reports supersession,
+  skips merge token creation and the merge request, and triggers no failure
+  alert on its own.
+- Change a disposable PR's head between readiness and the merge request.
+  Verify the recheck or GitHub's SHA guard prevents a merge request for the
+  replacement. Record the runner's `gh` version and the PR and run links.
+- Simulate a branch at the expected SHA with stale PR metadata. Confirm the
+  gate reports a synchronization failure and requests a rerun.
+- Exercise a commit where a required validation workflow never appears.
+  Confirm the gate reports the missing run after five minutes. Confirm
+  queued checks still wait and non-success conclusions still fail, including
+  additional checks outside the two required workflows.
 - Confirm a passing PR requests squash auto-merge without bypass. Exercise
   required reviews, an updated base, and the merge queue, verifying both
   required workflows report checks for `merge_group`.
-- Confirm successful updates and successful scheduled Test template runs send
-  no Slack message, while a failed scheduled Test template run still alerts.
+- Confirm the next scheduled run after rollout uses the configured app
+  permissions and sends no Slack message on success. Confirm successful
+  scheduled Test template runs send no Slack message and failed ones still alert.
 
 Record the workflow-run and PR links when completing this checklist. Local
 verification alone cannot demonstrate PR reuse, token permissions, protection
