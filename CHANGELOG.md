@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.19.2](https://github.com/getscaf/sfu-fullstack-template/compare/v1.19.1...v1.19.2) (2026-12-11)
+
+### Bug Fixes
+
+* **ci:** reconcile nightly dependency PR heads ([#240](https://github.com/getscaf/sfu-fullstack-template/issues/240)) ([ce7a3f2](https://github.com/getscaf/sfu-fullstack-template/commit/ce7a3f29a9d1ecc4952705c579c766b7417ff038))
+
 ## [1.19.1](https://github.com/getscaf/sfu-fullstack-template/compare/v1.19.0...v1.19.1) (2026-12-08)
 
 ### Dependencies
