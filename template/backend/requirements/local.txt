@@ -24,17 +24,17 @@ django-redis==7.0.0
 django==6.0.11
 executing==2.3.0
 hyperlink==21.0.0
-idna==3.21
+idna==3.22
 incremental==24.11.0
 ipdb==0.13.13
 ipython-pygments-lexers==1.2.0
 ipython==9.19.1
-jedi==0.20.1
+jedi==0.20.2
 markupsafe==3.0.4
 matplotlib-inline==0.2.2
 msgpack==1.2.4
 packaging==26.4
-parso==0.8.7
+parso==0.8.8
 pexpect==4.9.0
 pillow==13.0.0
 prompt-toolkit==3.0.53
@@ -128,7 +128,7 @@ strawberry-graphql-django==0.99.2
 strawberry-graphql==0.345.3
 {% endif %}
 {% if (copier__use_sentry) %}
-sentry-sdk[django]==3.0.2
+sentry-sdk[django]==3.1.0
 {% endif %}
 {% if (copier__create_nextjs_frontend and copier__use_wagtail) %}
 wagtail-headless-preview==0.9.0
