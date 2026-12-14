@@ -299,6 +299,9 @@ def pytest_command(report_dir, extra=()):
         "--tracing=retain-on-failure",
         "--screenshot=only-on-failure",
         f"--output={report_dir / 'playwright'}",
+        # pytest clears --basetemp before use, so give it a folder the run owns.
+        # Coming after PYTEST_ADDOPTS and ini addopts, this value wins.
+        f"--basetemp={report_dir / 'pytest-tmp'}",
         f"--json-report-file={report_dir / 'test-report.json'}",
         *extra,
     ]

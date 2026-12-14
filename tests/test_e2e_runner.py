@@ -905,6 +905,37 @@ class E2ERunnerTests(unittest.TestCase):
     @unittest.skipUnless(
         importlib.util.find_spec("pytest_playwright"), "Install E2E browser dependencies"
     )
+    def test_inherited_basetemp_cannot_redirect_pytest_temporary_files(self):
+        # pytest clears --basetemp before use, so an inherited value must not win.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            outside, suite, reports = root / "outside", root / "suite", root / "reports"
+            # The runner creates each run's report folder before pytest starts.
+            for folder in (outside, suite, reports):
+                folder.mkdir()
+            (outside / "keep.txt").write_text("keep")
+            (suite / "test_tmp.py").write_text(
+                "def test_tmp(tmp_path):\n    (tmp_path / 'made').write_text('x')\n"
+            )
+            env = e2e.browser_environment(
+                {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+            )
+            env["PYTEST_ADDOPTS"] = f"--basetemp={outside}"
+            result = subprocess.run(
+                e2e.pytest_command(reports, ["test_tmp.py"]) + ["-p", "no:cacheprovider"],
+                cwd=suite,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual((outside / "keep.txt").read_text(), "keep")
+            self.assertTrue(list((reports / "pytest-tmp").rglob("made")))
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("pytest_playwright"), "Install E2E browser dependencies"
+    )
     def test_forwarded_pytest_arguments_select_only_e2e_scenarios(self):
         def collected(extra):
             with tempfile.TemporaryDirectory() as directory:
