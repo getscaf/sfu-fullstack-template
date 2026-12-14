@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 from functools import lru_cache
 from pathlib import Path
@@ -66,7 +67,23 @@ def capture_screen(page, name):
         os.unlink(partial)
 
 
-def promote(report, requested, destination):
+def reject_linked_folders(destination, root):
+    """Stop if a folder between root and destination is a symbolic link.
+
+    Writing through a link could replace files outside the project, where
+    Git would not show the change.
+    """
+    relative = destination.relative_to(root)
+    for depth in range(1, len(relative.parts) + 1):
+        folder = root.joinpath(*relative.parts[:depth])
+        if folder.is_symlink():
+            raise PreflightError(
+                f"{folder} is a symbolic link. Replace it with a folder to save screenshots."
+            )
+
+
+def promote(report, requested, destination, root):
+    """Replace the requested screenshots in destination, inside project root."""
     if not requested:
         return
     names = [f"{name}.png" for name in requested]
@@ -76,10 +93,12 @@ def promote(report, requested, destination):
         raise PreflightError(
             f"Requested screenshots were not captured: {', '.join(missing)}."
         )
+    reject_linked_folders(destination, root)
     destination.mkdir(parents=True, exist_ok=True)
     lock_path = report.parent / "screenshot-promotion.lock"
     with lock_path.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        reject_linked_folders(destination, root)
         if any(destination.glob(".scaf-e2e-*")):
             raise PreflightError(
                 "Follow the screenshot recovery instructions in docs/e2e/SETUP.md first."
@@ -94,7 +113,9 @@ def staged_promotion(source, destination, names):
     stage = Path(tempfile.mkdtemp(prefix=".scaf-e2e-", dir=destination))
     pending, backup = stage / "new", stage / "backup"
     changed = []
-    preserve_stage = False
+    discarded = stage.with_name(
+        ".scaf-e2e-discard-" + stage.name.removeprefix(".scaf-e2e-")
+    )
     try:
         pending.mkdir()
         backup.mkdir()
@@ -114,8 +135,11 @@ def staged_promotion(source, destination, names):
             # Record intent before replacement so a handled signal cannot hide a change.
             changed.append(name)
             os.replace(pending / name, destination / name)
-    except (OSError, KeyboardInterrupt):
-        preserve_stage = True
+        # The commit: once renamed, the stage holds nothing needed for recovery.
+        # A failed rename is rolled back like a failed replacement.
+        os.replace(stage, discarded)
+    except BaseException:
+        # Any failure, including a refused destination, undoes what was replaced.
         try:
             for name in reversed(changed):
                 prior = backup / name
@@ -128,13 +152,24 @@ def staged_promotion(source, destination, names):
             raise PreflightError(
                 f"Recover the previous screenshots using {stage}."
             ) from None
-        preserve_stage = False
-        raise
-    finally:
-        if not preserve_stage:
-            discarded = stage.with_name(
-                ".scaf-e2e-discard-" + stage.name.removeprefix(".scaf-e2e-")
-            )
-            # Keep the backups intact until the stage can only be discarded.
+        # The previous screenshots are back, so the stage is no longer needed.
+        try:
             os.replace(stage, discarded)
-            shutil.rmtree(discarded)
+        except OSError:
+            discarded = stage
+        discard(discarded)
+        raise
+    discard(discarded)
+
+
+def discard(stage):
+    """Delete a discarded stage; a leftover one is safe to delete by hand."""
+    try:
+        shutil.rmtree(stage)
+    except OSError as error:
+        print(
+            f"Warning: could not delete {stage} ({error.strerror or error}). "
+            "The screenshots are in place; delete that folder before the next run.",
+            file=sys.stderr,
+            flush=True,
+        )

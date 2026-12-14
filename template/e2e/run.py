@@ -271,7 +271,7 @@ def run_suite(project, requested=(), pytest_args=()):
                 status = status or cleanup
 
     if not status:
-        promote(report_dir, requested, ROOT / "docs" / "screenshots")
+        promote(report_dir, requested, ROOT / "docs" / "screenshots", ROOT)
     print_outcome(status, report_dir)
     return status
 
@@ -599,7 +599,7 @@ def main(argv):
                 project.context if target.mode == "existing" else None,
             )
         if not status:
-            promote(report, requested, ROOT / "docs" / "screenshots")
+            promote(report, requested, ROOT / "docs" / "screenshots", ROOT)
         print_outcome(status, report)
         return status
     except PreflightError as error:

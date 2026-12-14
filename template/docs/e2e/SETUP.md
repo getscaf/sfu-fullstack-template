@@ -76,10 +76,12 @@ The shipped capture names are `home`, `about`, and `wagtail-published` in
 Wagtail-enabled projects. Screenshots use Desktop Chrome at 1280 × 720. The
 runner promotes the complete requested set to `docs/screenshots/` after the
 suite and applicable cleanup succeed. Inspect and commit the selected PNGs
-when attaching visual evidence to a PR.
+when attaching visual evidence to a PR. The runner refuses to save screenshots
+if `docs/` or `docs/screenshots/` is a symbolic link, so it never replaces
+files outside the project.
 
-If a hard interruption leaves `docs/screenshots/.scaf-e2e-*`, make sure the
-runner has stopped. Delete any `.scaf-e2e-discard-*` directory and leave the PNGs
+If a hard interruption leaves `docs/screenshots/.scaf-e2e-*`, or the runner
+warns that it could not delete one, make sure the runner has stopped. Delete any `.scaf-e2e-discard-*` directory and leave the PNGs
 in place. The promotion or rollback finished before disposal started.
 
 For other `.scaf-e2e-*` directories, `manifest.json` lists each destination that
