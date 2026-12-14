@@ -222,3 +222,26 @@ class E2EEvidenceTests(unittest.TestCase):
                 promote(report, ("home",), destination, root)
             self.assertEqual(list(destination.glob(".scaf-e2e-*")), [])
             self.assertEqual((root / "elsewhere.png").read_bytes(), b"theirs")
+
+    def test_an_interrupt_right_after_the_commit_keeps_the_new_screenshots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report, destination = root / "run", root / "docs"
+            (report / "screenshots").mkdir(parents=True)
+            destination.mkdir()
+            (report / "screenshots" / "home.png").write_bytes(b"new")
+            (destination / "home.png").write_bytes(b"old")
+            replace = os.replace
+
+            def interrupt_after_commit(src, dest):
+                replace(src, dest)
+                if Path(dest).name.startswith(".scaf-e2e-discard-"):
+                    raise KeyboardInterrupt
+
+            with (
+                patch("template.e2e.evidence.os.replace", side_effect=interrupt_after_commit),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                promote(report, ("home",), destination, root)
+            self.assertEqual((destination / "home.png").read_bytes(), b"new")
+            self.assertEqual(list(destination.glob(".scaf-e2e-*")), [])

@@ -139,6 +139,11 @@ def staged_promotion(source, destination, names):
         # A failed rename is rolled back like a failed replacement.
         os.replace(stage, discarded)
     except BaseException:
+        if discarded.exists() and not stage.exists():
+            # The commit rename finished, so the new screenshots stand. Rolling
+            # back now would find no backups and delete them.
+            discard(discarded)
+            raise
         # Any failure, including a refused destination, undoes what was replaced.
         try:
             for name in reversed(changed):
