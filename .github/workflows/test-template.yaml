@@ -171,9 +171,12 @@ jobs:
           python -m pip install -r e2e/requirements.txt
           python -m playwright install --with-deps chromium
 
-      - name: Verify Playwright failure artifacts
+      - name: Run template tests that need Playwright
         if: matrix.nextjs && matrix.wagtail
-        run: python -m unittest tests.test_e2e_failure_artifacts tests.test_e2e_login_guard
+        # Template test discovery skips these without the E2E dependencies.
+        run: >-
+          python -m unittest tests.test_e2e_failure_artifacts tests.test_e2e_login_guard
+          tests.test_e2e_runner
 
       - name: Run E2E on the development Tilt stack
         id: existing_e2e
