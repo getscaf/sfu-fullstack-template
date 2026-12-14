@@ -73,7 +73,8 @@ E2E_SCREENSHOTS=home,about make e2e-test
 ```
 
 The shipped capture names are `home`, `about`, and `wagtail-published` in
-Wagtail-enabled projects. Screenshots use Desktop Chrome at 1280 × 720. The
+Wagtail-enabled projects. Each name may be captured once per run; a second
+capture fails its scenario and stops promotion. Screenshots use Desktop Chrome at 1280 × 720. The
 runner promotes the complete requested set to `docs/screenshots/` after the
 suite and applicable cleanup succeed. Inspect and commit the selected PNGs
 when attaching visual evidence to a PR. The runner refuses to save screenshots

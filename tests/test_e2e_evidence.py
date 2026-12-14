@@ -146,7 +146,9 @@ class E2EEvidenceTests(unittest.TestCase):
             finally:
                 requested_captures.cache_clear()
             shots = report / "screenshots"
-            self.assertEqual([path.name for path in shots.iterdir()], ["home.png"])
+            self.assertEqual(
+                sorted(path.name for path in shots.iterdir()), [".home.duplicate", "home.png"]
+            )
             self.assertEqual((shots / "home.png").read_bytes(), b"\x89PNG\r\n\x1a\nnew")
 
     def test_promotion_never_writes_through_a_symlinked_folder(self):
@@ -202,12 +204,19 @@ class E2EEvidenceTests(unittest.TestCase):
                     raise OSError("rename failed")
                 replace(src, dest)
 
+            # Both the commit rename and the rollback's rename fail.
             with (
                 patch("template.e2e.evidence.os.replace", side_effect=fail_stage_rename),
+                redirect_stderr(StringIO()) as stderr,
                 self.assertRaises(OSError),
             ):
                 promote(report, ("home",), destination, root)
             self.assertEqual((destination / "home.png").read_bytes(), b"old")
+            # The stage keeps its recoverable name and its backup, untouched.
+            (stage,) = destination.glob(".scaf-e2e-*")
+            self.assertFalse(stage.name.startswith(".scaf-e2e-discard-"))
+            self.assertEqual((stage / "backup" / "home.png").read_bytes(), b"old")
+            self.assertIn(str(stage), stderr.getvalue())
 
     def test_a_refused_destination_leaves_no_stage_behind(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -245,3 +254,31 @@ class E2EEvidenceTests(unittest.TestCase):
                 promote(report, ("home",), destination, root)
             self.assertEqual((destination / "home.png").read_bytes(), b"new")
             self.assertEqual(list(destination.glob(".scaf-e2e-*")), [])
+
+    def test_a_duplicate_capture_blocks_promotion(self):
+        class Page:
+            def wait_for_function(self, *args, **kwargs):
+                pass
+
+            def screenshot(self, **kwargs):
+                return b"new"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report, committed = root / "run", root / "docs"
+            report.mkdir()
+            committed.mkdir()
+            (committed / "home.png").write_bytes(b"old")
+            env = {"SCAF_E2E_REPORT_DIR": str(report), "SCAF_E2E_CAPTURE_NAMES": "home"}
+            requested_captures.cache_clear()
+            try:
+                with patch.dict(os.environ, env):
+                    capture_screen(Page(), "home")
+                    # pytest may swallow this error, for example in an xfail test.
+                    with self.assertRaises(FileExistsError):
+                        capture_screen(Page(), "home")
+            finally:
+                requested_captures.cache_clear()
+            with self.assertRaisesRegex(PreflightError, "more than once: home"):
+                promote(report, ("home",), committed, root)
+            self.assertEqual((committed / "home.png").read_bytes(), b"old")

@@ -44,7 +44,7 @@ def capture_screen(page, name):
     directory.mkdir(exist_ok=True)
     path = directory / f"{name}.png"
     if path.exists():
-        raise FileExistsError(f"Screenshot {name} was already captured in this run.")
+        duplicate_capture(directory, name)
     page.wait_for_function("document.fonts.status === 'loaded'", timeout=10_000)
     image = page.screenshot(
         animations="disabled",
@@ -62,9 +62,22 @@ def capture_screen(page, name):
     try:
         with os.fdopen(descriptor, "wb") as output:
             output.write(image)
-        os.link(partial, path)
+        try:
+            os.link(partial, path)
+        except FileExistsError:
+            duplicate_capture(directory, name)
     finally:
         os.unlink(partial)
+
+
+def duplicate_capture(directory, name):
+    """Record a second capture of name, then fail the scenario.
+
+    pytest can swallow the error, for example in an expected-failure test, so
+    the marker lets promotion refuse a run that captured a name twice.
+    """
+    (directory / f".{name}.duplicate").touch()
+    raise FileExistsError(f"Screenshot {name} was already captured in this run.")
 
 
 def reject_linked_folders(destination, root):
@@ -88,6 +101,14 @@ def promote(report, requested, destination, root):
         return
     names = [f"{name}.png" for name in requested]
     source = report / "screenshots"
+    duplicates = sorted(
+        marker.name[1 : -len(".duplicate")] for marker in source.glob(".*.duplicate")
+    )
+    if duplicates:
+        raise PreflightError(
+            f"Screenshots were captured more than once: {', '.join(duplicates)}. "
+            "Give each capture its own name."
+        )
     missing = [name for name in names if not (source / name).is_file()]
     if missing:
         raise PreflightError(
@@ -157,11 +178,19 @@ def staged_promotion(source, destination, names):
             raise PreflightError(
                 f"Recover the previous screenshots using {stage}."
             ) from None
-        # The previous screenshots are back, so the stage is no longer needed.
+        # The previous screenshots are back. Delete the stage only once it has
+        # its discard name; under its own name it stays a complete recovery copy.
         try:
             os.replace(stage, discarded)
         except OSError:
-            discarded = stage
+            print(
+                f"Warning: the previous screenshots were restored, but {stage} could "
+                "not be renamed. Follow the screenshot recovery instructions in "
+                "docs/e2e/SETUP.md for it.",
+                file=sys.stderr,
+                flush=True,
+            )
+            raise
         discard(discarded)
         raise
     discard(discarded)
