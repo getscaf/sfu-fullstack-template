@@ -20,8 +20,9 @@ def wagtail_login_form(page, login_url):
     """Return Wagtail's login form and its sign-in button, checked before use.
 
     A proxy or SSO page can also ask for a password, so require exactly one
-    Wagtail login form. The button that is clicked must POST to the backend's
-    login URL, so credentials never go into a URL or to another address.
+    Wagtail login form. The button that is clicked must be an enabled submit
+    button that POSTs to the backend's login URL, so credentials never go into
+    a URL or to another address, and a click really signs in.
     """
     form = page.locator("body#wagtail form.login-form").filter(
         has=page.locator("input[name=password]")
@@ -31,11 +32,13 @@ def wagtail_login_form(page, login_url):
     expect(button).to_have_count(1)
     # A present override counts even when empty: Chromium treats an empty or
     # invalid formmethod as GET, and an empty formaction as the page's URL.
-    owned, method, action = button.evaluate("""button => {
+    submits, owned, method, action = button.evaluate("""button => {
             const form = button.form;
+            const submitter = ["submit", "image"].includes(button.type);
             const own = (name) => button.hasAttribute(name);
             const formaction = button.getAttribute("formaction");
             return [
+                submitter && !button.matches(":disabled"),
                 Boolean(form && form.matches("body#wagtail form.login-form")),
                 own("formmethod")
                     ? button.formMethod
@@ -45,6 +48,7 @@ def wagtail_login_form(page, login_url):
                     : form ? form.action : "",
             ];
         }""")
+    assert submits, "The sign-in button is disabled or does not submit the form"
     assert owned, "The sign-in button submits a different form"
     assert method == "post", f"The sign-in button submits with {method.upper()}"
     assert action == login_url, f"The sign-in button posts to {action}, not {login_url}"

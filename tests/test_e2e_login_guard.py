@@ -33,6 +33,12 @@ CASES = {
     "button formaction elsewhere": WAGTAIL.replace(
         'type="submit"', 'type="submit" formaction="https://sso.test/"'
     ),
+    # Neither control submits the form, so a click would send nothing.
+    "button that does not submit": WAGTAIL.replace('type="submit"', 'type="button"'),
+    "disabled button": WAGTAIL.replace('type="submit"', 'type="submit" disabled'),
+    "button in a disabled fieldset": WAGTAIL.replace(
+        "<button", "<fieldset disabled><button"
+    ).replace("</button>", "</button></fieldset>"),
     "button for another form": WAGTAIL.replace(
         'type="submit"', 'type="submit" form="other"'
     )
