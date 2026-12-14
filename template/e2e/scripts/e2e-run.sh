@@ -51,10 +51,15 @@ elif [[ -z "${SCAF_E2E_NO_VENV:-}" && -z "${CI:-}" ]]; then
     # marker when it clears the venv, so an interrupted build can be retried.
     # Only a marked or empty directory is ever cleared.
     owned() {
-        [[ -e "$owner" || -e "$stamp" ]] || [[ -d "$venv" && -z "$(ls -A "$venv")" ]]
+        [[ -e "$owner" || -e "$stamp" ]] && return 0
+        # Read the entries directly: odd names can make `ls` output look empty.
+        # Any error, such as an unreadable directory, counts as not empty.
+        python3 -c 'import os, sys; sys.exit(any(os.scandir(sys.argv[1])))' "$venv" 2>/dev/null
     }
     exec 9>>"$root/e2e/.venv.lock"
-    base="$(python3 -c 'import sys; print(sys.base_prefix)')"
+    # The prefix alone can stay the same across a Python upgrade, so the
+    # version and ABI tag are part of the stamp too.
+    base="$(python3 -c 'import sys; print(sys.base_prefix, sys.version, sys.implementation.cache_tag)')"
     # The Nix shell puts its Python packages on PYTHONPATH. Clear it so pip
     # installs every requirement into the venv and the pinned versions win.
     unset PYTHONPATH

@@ -720,6 +720,12 @@ class E2ERunnerTests(unittest.TestCase):
             f"  cat > \"$dir/bin/python\" <<'EOF'\n{venv_python}EOF\n"
             '  chmod +x "$dir/bin/python"; exit 0\n'
             "fi\n"
+            # Report another version from the same prefix, as an upgrade would.
+            'if [ "$1" = -c ] && [ -n "${SCAF_FAKE_PYTHON_VERSION:-}" ]; then\n'
+            '  code=$2; shift 2\n'
+            f'  exec "{python3}" -c "import sys; sys.version = \\"$SCAF_FAKE_PYTHON_VERSION\\"\n'
+            '$code" "$@"\n'
+            "fi\n"
             f'exec "{python3}" "$@"\n'
         )
         (fake_bin / "python3").chmod(0o755)
@@ -814,6 +820,21 @@ class E2ERunnerTests(unittest.TestCase):
             self.assertEqual(second.returncode, 0, second.stderr)
             self.assertIn("venv", calls.read_text().splitlines())
 
+    def test_launcher_rebuilds_the_venv_after_a_python_upgrade_in_place(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            command, env, calls, lock = self.launcher_sandbox(root)
+            for version, rebuilt in ((None, True), (None, False), ("3.99.0", True)):
+                run_env = dict(env)
+                if version:
+                    run_env["SCAF_FAKE_PYTHON_VERSION"] = version
+                calls.unlink(missing_ok=True)
+                result = subprocess.run(
+                    command, env=run_env, capture_output=True, text=True, timeout=30
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("venv" in calls.read_text().splitlines(), rebuilt, version)
+
     def test_launcher_adopts_only_an_empty_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -822,6 +843,21 @@ class E2ERunnerTests(unittest.TestCase):
             result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("venv", calls.read_text().splitlines())
+
+    def test_launcher_refuses_a_directory_whose_only_entry_has_an_odd_name(self):
+        """A name of only newlines must not make a foreign directory look empty."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            command, env, calls, lock = self.launcher_sandbox(root)
+            venv = root / "e2e" / ".venv"
+            venv.mkdir()
+            (venv / "\n").write_text("keep")
+            result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("not created by this launcher", result.stderr)
+            self.assertEqual((venv / "\n").read_text(), "keep")
+            self.assertFalse((venv / ".scaf-e2e-venv").exists())
+            self.assertFalse(calls.exists())
 
     def test_launcher_refuses_a_foreign_directory_in_place_of_its_venv(self):
         """A replacement at the same path, even reusing the inode, is not owned."""
