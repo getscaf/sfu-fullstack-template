@@ -98,7 +98,9 @@ class E2ERunnerTests(unittest.TestCase):
                 patch.object(e2e, "collect_diagnostics") as diagnostics,
                 patch.dict(os.environ, {"KUBECONFIG": "/existing/development-config"}),
             ):
-                result = e2e.run_suite(PROJECT, pytest_args=pytest_args)
+                result = e2e.run_suite(
+                    PROJECT, e2e.report_directory(), pytest_args=pytest_args
+                )
 
             create, tilt, cleanup = (call.args for call in run.call_args_list)
             cluster = create[0][4]
@@ -263,6 +265,50 @@ class E2ERunnerTests(unittest.TestCase):
         self.assertNotIn("Kx9", text)
         self.assertNotIn("secret", text)
 
+    def test_both_local_modes_promote_screenshots_only_after_a_passing_run(self):
+        for mode in ("disposable", "existing"):
+            for status in (0, 1):
+                with (
+                    self.subTest(mode=mode, status=status),
+                    tempfile.TemporaryDirectory() as directory,
+                    patch.object(e2e, "REPORTS", Path(directory)),
+                    patch.object(e2e.Project, "load", return_value=PROJECT),
+                    patch.object(e2e, "local_mode", return_value=mode),
+                    patch.object(e2e, "verify", return_value=0) as verify,
+                    patch.object(e2e, "run_suite", return_value=status) as suite,
+                    patch.object(e2e, "run_target", return_value=status) as target,
+                    patch.object(e2e, "promote") as promote,
+                    patch.dict(os.environ, {"E2E_SCREENSHOTS": "home"}),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    self.assertEqual(e2e.main(["--" + mode]), status)
+                    verify.assert_called_once()
+                    ran = suite if mode == "disposable" else target
+                    ran.assert_called_once()
+                    self.assertEqual(promote.call_count, 0 if status else 1)
+                    if not status:
+                        self.assertEqual(promote.call_args.args[1], ("home",))
+
+    def test_a_json_report_without_per_test_results_is_a_configuration_error(self):
+        target = remote_target(PROJECT, {"E2E_BASE_URL": "https://example.test"})
+        with tempfile.TemporaryDirectory() as directory:
+            report_dir = Path(directory)
+
+            def pytest_run(command, log, env, cwd):
+                # --json-report-summary writes the summary but no "tests" list.
+                (report_dir / "test-report.json").write_text(
+                    json.dumps({"summary": {"passed": 1, "total": 1}})
+                )
+                return 0
+
+            with (
+                patch.object(e2e, "run_logged", side_effect=pytest_run),
+                redirect_stderr(io.StringIO()) as stderr,
+            ):
+                status = e2e.run_pytest(PROJECT, target, report_dir, {})
+        self.assertEqual(status, 1)
+        self.assertIn("--json-report-summary", stderr.getvalue())
+
     def test_logged_output_redacts_configured_credentials(self):
         secret = "live-output-secret"
         with tempfile.TemporaryDirectory() as directory:
@@ -338,6 +384,8 @@ class E2ERunnerTests(unittest.TestCase):
             ["--json-report-file", "report.json"],
             ["--screenshot=off"],
             ["--tracing", "off"],
+            # The runner needs the per-test results this option drops.
+            ["--json-report-summary"],
         ):
             with (
                 self.subTest(extra=extra),
@@ -345,7 +393,7 @@ class E2ERunnerTests(unittest.TestCase):
                 self.assertRaises(SystemExit),
             ):
                 e2e.parse_arguments(["--", *extra])
-            self.assertIn("the runner sets", stderr.getvalue())
+            self.assertIn("cannot be passed to pytest", stderr.getvalue())
         self.assertEqual(
             e2e.parse_arguments(["--", "--headed", "-k", "output"])[1],
             ["--headed", "-k", "output"],

@@ -216,11 +216,8 @@ def report_directory():
     return report
 
 
-def run_suite(project, requested=(), pytest_args=()):
-    if verify(("docker", "kind", "kubectl", "tilt")):
-        return 1
-
-    report_dir = report_directory()
+def run_suite(project, report_dir, requested=(), pytest_args=()):
+    """Run the suite in a new kind cluster, then delete the cluster."""
     cluster = f"scaf-e2e-{uuid4().hex[:12]}"
     backend_port, frontend_port = forward_ports()
 
@@ -269,10 +266,6 @@ def run_suite(project, requested=(), pytest_args=()):
             finally:
                 cleanup = delete_cluster(cluster, report_dir, env)
                 status = status or cleanup
-
-    if not status:
-        promote(report_dir, requested, ROOT / "docs" / "screenshots", ROOT)
-    print_outcome(status, report_dir)
     return status
 
 
@@ -335,7 +328,17 @@ def run_pytest(project, target, report_dir, env):
             browser_environment(env),
             cwd=E2E_DIR,
         )
-        if not status and not passed_tests(test_report):
+        if not status and summary_only(test_report):
+            # Inherited options, such as PYTEST_ADDOPTS or pytest.ini, can still
+            # set it, and then no scenario would ever count as passed.
+            print(
+                "pytest wrote a JSON report without per-test results, so the runner "
+                "cannot tell which scenarios passed. Remove --json-report-summary "
+                "from PYTEST_ADDOPTS and pytest configuration.",
+                file=sys.stderr,
+            )
+            status = 1
+        elif not status and not passed_tests(test_report):
             # --collect-only, --setup-only, --help, or scenarios that all skip
             # exit 0 without a passing scenario, which is not verification.
             print(
@@ -374,6 +377,15 @@ def run_pytest(project, target, report_dir, env):
                     file=sys.stderr,
                 )
     return status
+
+
+def summary_only(report):
+    """Return True if the JSON report exists but lists no per-test results."""
+    try:
+        data = json.loads(report.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and "tests" not in data
 
 
 def passed_tests(report):
@@ -492,6 +504,8 @@ RUNNER_OPTIONS = (
     "--json-report-file",
     "--screenshot",
     "--tracing",
+    # Drops the per-test results the runner reads to decide what passed.
+    "--json-report-summary",
 )
 
 
@@ -531,7 +545,9 @@ def parse_arguments(argv):
             )
         option = arg.partition("=")[0]
         if option in RUNNER_OPTIONS:
-            parser.error(f"{option} cannot be passed to pytest; the runner sets it.")
+            parser.error(
+                f"{option} cannot be passed to pytest; the runner owns its reports."
+            )
     return mode, extra
 
 
@@ -604,27 +620,28 @@ def main(argv):
                 flush=True,
             )
         requested = parse_allowlist(env.get("E2E_SCREENSHOTS", ""))
-        if mode == "disposable":
-            # The Tilt child builds the target once the cluster's ports are known.
-            return run_suite(project, requested, pytest_args)
-        target = existing_target(project) if mode else remote_target(project, env)
-        required = (
-            ("docker", "kind", "kubectl", "tilt") if target.mode == "existing" else ()
-        )
-        if verify(required):
+        # The Tilt child builds the disposable target once the ports are known.
+        target = None
+        if mode != "disposable":
+            target = existing_target(project) if mode else remote_target(project, env)
+        if verify(("docker", "kind", "kubectl", "tilt") if mode else ()):
             return 1
-        env["SCAF_E2E_CAPTURE_NAMES"] = ",".join(requested)
-        env["SCAF_E2E_PYTEST_ARGS"] = shlex.join(pytest_args)
         report = report_directory()
-        with tempfile.TemporaryDirectory(prefix="scaf-e2e-target-") as directory:
-            status = run_target(
-                project,
-                target,
-                report,
-                Path(directory),
-                env,
-                project.context if target.mode == "existing" else None,
-            )
+        if target is None:
+            status = run_suite(project, report, requested, pytest_args)
+        else:
+            env["SCAF_E2E_CAPTURE_NAMES"] = ",".join(requested)
+            env["SCAF_E2E_PYTEST_ARGS"] = shlex.join(pytest_args)
+            with tempfile.TemporaryDirectory(prefix="scaf-e2e-target-") as directory:
+                status = run_target(
+                    project,
+                    target,
+                    report,
+                    Path(directory),
+                    env,
+                    project.context if mode == "existing" else None,
+                )
+        # One owner decides whether this run may replace committed screenshots.
         if not status:
             promote(report, requested, ROOT / "docs" / "screenshots", ROOT)
         print_outcome(status, report)
