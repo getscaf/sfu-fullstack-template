@@ -127,24 +127,28 @@ def fixture_path(name, path):
         )
 
 
-def select_target(project, env, existing=False):
-    remote = "E2E_BASE_URL" in env
-    remote_keys = {
-        "E2E_BACKEND_URL",
-        "E2E_BASIC_AUTH_USERNAME",
-        "E2E_BASIC_AUTH_PASSWORD",
-        "E2E_REQUIRE_WAGTAIL_PUBLISH",
-        *(f"E2E_WAGTAIL_{key}" for key in FIXTURE_KEYS),
-    }
-    if not remote:
-        if remote_keys.intersection(env):
-            raise PreflightError("Set E2E_BASE_URL to use remote E2E options.")
-        if existing:
-            return local_target(project, "existing", "8000", "3000", host="localhost")
-        return Target("disposable", "", "")
-    if existing:
-        raise PreflightError("Choose either --existing or E2E_BASE_URL.")
+REMOTE_OPTIONS = (
+    "E2E_BACKEND_URL",
+    "E2E_BASIC_AUTH_USERNAME",
+    "E2E_BASIC_AUTH_PASSWORD",
+    "E2E_REQUIRE_WAGTAIL_PUBLISH",
+    *(f"E2E_WAGTAIL_{key}" for key in FIXTURE_KEYS),
+)
 
+
+def reject_remote_options(env):
+    """Stop a local run that was given options only remote mode reads."""
+    if any(key in env for key in REMOTE_OPTIONS):
+        raise PreflightError("Set E2E_BASE_URL to use remote E2E options.")
+
+
+def existing_target(project):
+    """Return the target for this checkout's running Tilt stack."""
+    return local_target(project, "existing", "8000", "3000", host="localhost")
+
+
+def remote_target(project, env):
+    """Return the HTTPS target that E2E_BASE_URL and its options describe."""
     public = https_origin("E2E_BASE_URL", env["E2E_BASE_URL"])
     backend = https_origin("E2E_BACKEND_URL", env.get("E2E_BACKEND_URL", public))
     basic_credentials(env)

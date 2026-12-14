@@ -14,18 +14,15 @@ from template.e2e.preflight import (
     live_forward,
     localhost_addresses,
 )
-from template.e2e.targets import PreflightError, Project, select_target
+from template.e2e.targets import PreflightError, Project, existing_target, remote_target
 
 from tests.e2e_fixtures import PROJECT, WORKLOADS
 
 
 class E2EPreflightTests(unittest.TestCase):
     def test_modes_and_remote_input_validation(self):
-        self.assertEqual(select_target(PROJECT, {}).mode, "disposable")
-        self.assertEqual(
-            select_target(PROJECT, {}, existing=True).public, "http://localhost:3000"
-        )
-        target = select_target(
+        self.assertEqual(existing_target(PROJECT).public, "http://localhost:3000")
+        target = remote_target(
             PROJECT,
             {
                 "E2E_BASE_URL": "https://example.test:443/",
@@ -37,7 +34,6 @@ class E2EPreflightTests(unittest.TestCase):
             ("remote", "https://example.test", "https://api.example.test:8443"),
         )
         for env in (
-            {"E2E_BACKEND_URL": "https://example.test"},
             {"E2E_BASE_URL": "http://example.test"},
             {"E2E_BASE_URL": "https://user:secret@example.test"},
             {"E2E_BASE_URL": "https://example.test/path"},
@@ -51,11 +47,11 @@ class E2EPreflightTests(unittest.TestCase):
             },
         ):
             with self.subTest(env=env), self.assertRaises(PreflightError) as failure:
-                select_target(PROJECT, env)
+                remote_target(PROJECT, env)
             self.assertNotIn("secret", str(failure.exception))
 
     def test_remote_mode_never_runs_kubernetes_checks(self):
-        target = select_target(PROJECT, {"E2E_BASE_URL": "https://example.test"})
+        target = remote_target(PROJECT, {"E2E_BASE_URL": "https://example.test"})
         with (
             patch.object(e2e, "verify_kind") as verify_kind,
             patch.object(e2e, "check_workloads") as workloads,
@@ -72,7 +68,7 @@ class E2EPreflightTests(unittest.TestCase):
         tilt.assert_not_called()
 
     def test_wrong_cluster_stops_before_workloads_and_fixtures(self):
-        target = select_target(PROJECT, {}, existing=True)
+        target = existing_target(PROJECT)
         with (
             patch.object(
                 e2e, "verify_kind", side_effect=PreflightError("wrong cluster")
@@ -98,7 +94,7 @@ class E2EPreflightTests(unittest.TestCase):
             ),
         ):
             project = Project(PROJECT.context, "default", nextjs, False, False, WORKLOADS)
-            target = select_target(project, {"E2E_BASE_URL": "https://example.test"})
+            target = remote_target(project, {"E2E_BASE_URL": "https://example.test"})
             httpx = types.SimpleNamespace(Client=MagicMock(), RequestError=OSError)
             client = httpx.Client.return_value.__enter__.return_value
             backend = types.SimpleNamespace(status_code=200, text="OK")
@@ -262,7 +258,7 @@ class E2EPreflightTests(unittest.TestCase):
 
     def test_wagtail_login_preflight_rejects_a_generic_sign_in_form(self):
         project = Project(PROJECT.context, "default", False, True, False, WORKLOADS)
-        target = select_target(project, {"E2E_BASE_URL": "https://example.test"})
+        target = remote_target(project, {"E2E_BASE_URL": "https://example.test"})
         httpx = types.SimpleNamespace(Client=MagicMock(), RequestError=OSError)
         client = httpx.Client.return_value.__enter__.return_value
         backend = types.SimpleNamespace(status_code=200, text="OK")

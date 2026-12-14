@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from template.e2e import run as e2e
-from template.e2e.targets import PreflightError, Project, select_target
+from template.e2e.targets import PreflightError, Project, remote_target
 
 from tests.e2e_fixtures import ESCAPED_SECRET, PROJECT, WORKLOADS
 
@@ -145,13 +145,13 @@ class E2ERunnerTests(unittest.TestCase):
             "E2E_WAGTAIL_PUBLIC_PATH": "/content/fixture/",
             "E2E_WAGTAIL_FIXTURE_MARKER": "Original fixture intro",
         }
-        self.assertTrue(select_target(PROJECT, env).strict_publish)
+        self.assertTrue(remote_target(PROJECT, env).strict_publish)
         for overrides in (
             {"E2E_WAGTAIL_EDIT_PATH": "//another.test/cms/pages/123/edit/"},
             {"E2E_SCREENSHOTS": "home"},
         ):
             with self.subTest(overrides=overrides), self.assertRaises(PreflightError):
-                select_target(PROJECT, {**env, **overrides})
+                remote_target(PROJECT, {**env, **overrides})
         node = "tests/test_wagtail.py::test_editor_publishes_updated_intro[chromium]"
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "report.json"
@@ -167,7 +167,7 @@ class E2ERunnerTests(unittest.TestCase):
 
     def test_a_run_in_which_no_scenario_passes_fails(self):
         project = Project("kind-cms-demo", "default", True, False, False, WORKLOADS)
-        target = select_target(project, {"E2E_BASE_URL": "https://example.test"})
+        target = remote_target(project, {"E2E_BASE_URL": "https://example.test"})
         ran = {"nodeid": "tests/t.py::a", "outcome": "passed", "call": {"outcome": "passed"}}
         skipped = {"nodeid": "tests/t.py::b", "outcome": "skipped", "call": {"outcome": "skipped"}}
         for report, expected in (
@@ -251,6 +251,10 @@ class E2ERunnerTests(unittest.TestCase):
         self.assertIsNone(
             e2e.local_mode(None, {"E2E_BASE_URL": "https://example.test"})
         )
+        # Remote-only options without E2E_BASE_URL stop a local run, whatever the flag.
+        for flag in (None, "existing", "disposable"):
+            with self.subTest(flag=flag), self.assertRaises(PreflightError):
+                e2e.local_mode(flag, {"E2E_BACKEND_URL": "https://example.test"})
 
     def test_arguments_after_the_separator_reach_pytest(self):
         flag, extra = e2e.parse_arguments(["--existing", "--", "-k", "about"])

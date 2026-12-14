@@ -23,9 +23,11 @@ from .targets import (
     FIXTURE_KEYS,
     PreflightError,
     Project,
+    existing_target,
     local_target,
     redact,
-    select_target,
+    reject_remote_options,
+    remote_target,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -519,11 +521,16 @@ def tilt_running(env):
 
 
 def local_mode(flag, env):
-    """Return the local mode, reusing a running Tilt unless a flag chooses."""
+    """Choose the run's mode: None for remote, else "existing" or "disposable".
+
+    This is the one place that checks the mode flags against the environment.
+    A local run reuses a running Tilt unless a flag chooses.
+    """
     if "E2E_BASE_URL" in env:
         if flag:
             raise PreflightError(f"Choose either --{flag} or E2E_BASE_URL.")
         return None
+    reject_remote_options(env)
     if flag:
         return flag
     return "existing" if tilt_running(env) else "disposable"
@@ -569,10 +576,11 @@ def main(argv):
                 f"E2E mode: {reason}. Pass --existing or --disposable to choose.",
                 flush=True,
             )
-        target = select_target(project, env, existing=mode == "existing")
         requested = parse_allowlist(env.get("E2E_SCREENSHOTS", ""))
-        if target.mode == "disposable":
+        if mode == "disposable":
+            # The Tilt child builds the target once the cluster's ports are known.
             return run_suite(project, requested, pytest_args)
+        target = existing_target(project) if mode else remote_target(project, env)
         required = (
             ("docker", "kind", "kubectl", "tilt") if target.mode == "existing" else ()
         )
