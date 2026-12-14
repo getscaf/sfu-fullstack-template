@@ -422,15 +422,19 @@ class E2ERunnerTests(unittest.TestCase):
                 report.write_text(json.dumps({"tests": [{"nodeid": node, **result}]}))
                 self.assertEqual(e2e.publish_passed(report), passed, result)
 
-    def test_a_run_that_executes_no_scenario_fails(self):
+    def test_a_run_in_which_no_scenario_passes_fails(self):
         project = Project("kind-cms-demo", "default", True, False, False, WORKLOADS)
         target = select_target(project, {"E2E_BASE_URL": "https://example.test"})
         ran = {"nodeid": "tests/t.py::a", "outcome": "passed", "call": {"outcome": "passed"}}
+        skipped = {"nodeid": "tests/t.py::b", "outcome": "skipped", "call": {"outcome": "skipped"}}
         for report, expected in (
             (None, 1),  # --help or --fixtures write no report
             ({"tests": []}, 1),  # --collect-only
             ({"tests": [{"nodeid": "tests/t.py::a", "outcome": "passed"}]}, 1),
+            # pytest.skip() inside the test body still records a call.
+            ({"tests": [skipped]}, 1),
             ({"tests": [ran]}, 0),
+            ({"tests": [ran, skipped]}, 0),
         ):
             with self.subTest(report=report), tempfile.TemporaryDirectory() as directory:
                 report_dir = Path(directory)
@@ -447,7 +451,7 @@ class E2ERunnerTests(unittest.TestCase):
                     status = e2e.run_pytest(project, target, report_dir, {})
                 self.assertEqual(status, expected)
                 if expected:
-                    self.assertIn("no scenario ran", stderr.getvalue())
+                    self.assertIn("no scenario passed", stderr.getvalue())
 
     def test_logged_output_redacts_configured_credentials(self):
         secret = "live-output-secret"

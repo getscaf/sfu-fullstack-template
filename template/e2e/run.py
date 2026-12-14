@@ -333,10 +333,12 @@ def run_pytest(project, target, report_dir, env):
             browser_environment(env),
             cwd=E2E_DIR,
         )
-        if not status and not executed_tests(test_report):
-            # --collect-only, --setup-only, --help and similar exit 0 without
-            # running any scenario, which must not count as verification.
-            print("pytest exited without error, but no scenario ran.", file=sys.stderr)
+        if not status and not passed_tests(test_report):
+            # --collect-only, --setup-only, --help, or scenarios that all skip
+            # exit 0 without a passing scenario, which is not verification.
+            print(
+                "pytest exited without error, but no scenario passed.", file=sys.stderr
+            )
             status = 1
         if not status and target.strict_publish and not publish_passed(test_report):
             raise PreflightError(
@@ -366,13 +368,19 @@ def run_pytest(project, target, report_dir, env):
     return status
 
 
-def executed_tests(report):
-    """Return the report's tests whose body ran; setup-only items have no call."""
+def passed_tests(report):
+    """Return the report's tests whose body ran and passed.
+
+    Setup-only items have no call, and pytest.skip() in the body records a
+    skipped call, so neither counts.
+    """
     try:
         tests = json.loads(report.read_text(encoding="utf-8"))["tests"]
     except (OSError, ValueError, KeyError):
         return []
-    return [result for result in tests if "call" in result]
+    return [
+        result for result in tests if result.get("call", {}).get("outcome") == "passed"
+    ]
 
 
 def publish_passed(report):
@@ -380,8 +388,7 @@ def publish_passed(report):
         result["nodeid"]
         .partition("[")[0]
         .endswith("test_wagtail.py::test_editor_publishes_updated_intro")
-        and result["call"]["outcome"] == "passed"
-        for result in executed_tests(report)
+        for result in passed_tests(report)
     )
 
 
