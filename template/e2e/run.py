@@ -350,8 +350,14 @@ def run_pytest(project, target, report_dir, env):
         if cleanup:
             try:
                 run_fixture(cleanup, env)
-            except (PreflightError, KeyboardInterrupt):
+            except (PreflightError, KeyboardInterrupt) as error:
                 status = status or 1
+                reason = (
+                    "Fixture cleanup was interrupted."
+                    if isinstance(error, KeyboardInterrupt)
+                    else str(error)
+                )
+                print(reason, file=sys.stderr)
                 print(
                     f"Fixture cleanup failed for {key}. After verifying the local kind "
                     "context, retry "
@@ -403,11 +409,13 @@ def fixture_failure(command, error, env, password):
     output = (
         getattr(error, "stderr", "") or getattr(error, "stdout", "") or ""
     ).strip()
+    # Redact the whole output first, so the limits below cannot cut a
+    # credential into a fragment that no longer matches it.
+    if password:
+        output = output.replace(password, "[redacted]")
+    output = redact(output, env)
     # Keep the end, where Django prints the error, and bound its size.
     detail = "\n".join(output.splitlines()[-10:])[-1500:]
-    if password:
-        detail = detail.replace(password, "[redacted]")
-    detail = redact(detail, env)
     code = getattr(error, "returncode", "unknown")
     return f"the command exited with status {code}." + (f"\n{detail}" if detail else "")
 

@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from template.e2e import run as e2e
-from template.e2e.targets import PreflightError, Project, remote_target
+from template.e2e.targets import PreflightError, Project, existing_target, remote_target
 
 from tests.e2e_fixtures import ESCAPED_SECRET, PROJECT, WORKLOADS
 
@@ -223,6 +223,45 @@ class E2ERunnerTests(unittest.TestCase):
                 self.assertRaisesRegex(PreflightError, "could not start kubectl"),
             ):
                 e2e.run_fixture(["kubectl"], {})
+
+    def test_cleanup_failure_reports_its_reason_and_the_retry_command(self):
+        target = existing_target(PROJECT)
+        ran = {"nodeid": "tests/t.py::a", "outcome": "passed", "call": {"outcome": "passed"}}
+        reason = "The fixture editor is not owned by this run."
+        for failure, expected in (
+            (PreflightError(reason), reason),
+            (KeyboardInterrupt(), "interrupted"),
+        ):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
+                report_dir = Path(directory)
+
+                def pytest_run(command, log, env, cwd):
+                    (report_dir / "test-report.json").write_text(json.dumps({"tests": [ran]}))
+                    return 0
+
+                with (
+                    patch.object(e2e, "run_fixture", side_effect=[{}, failure]),
+                    patch.object(e2e, "run_logged", side_effect=pytest_run),
+                    redirect_stderr(io.StringIO()) as stderr,
+                ):
+                    status = e2e.run_pytest(
+                        PROJECT,
+                        target,
+                        report_dir,
+                        {"SCAF_E2E_CONTEXT": "kind-cms-demo", "KUBECONFIG": "/kubeconfig"},
+                    )
+                self.assertEqual(status, 1)
+                self.assertIn(expected, stderr.getvalue())
+                self.assertIn("scaf_e2e_cleanup", stderr.getvalue())
+
+    def test_fixture_diagnostic_redacts_a_credential_cut_by_the_limit(self):
+        secret = "Zq7-synthetic-secret-Kx9"
+        # The kept tail starts inside the credential unless redaction comes first.
+        output = "x" * 3000 + secret + "y" * 1490
+        error = subprocess.CalledProcessError(1, ["kubectl"], stderr=output)
+        text = e2e.fixture_failure(["kubectl"], error, {}, secret)
+        self.assertNotIn("Kx9", text)
+        self.assertNotIn("secret", text)
 
     def test_logged_output_redacts_configured_credentials(self):
         secret = "live-output-secret"
