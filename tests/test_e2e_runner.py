@@ -660,24 +660,15 @@ class E2ERunnerTests(unittest.TestCase):
             '<body data-id="wagtail"><form data-class="login-form" action="/cms/login/">'
             '<input name="password"></form></body>'
         )
-        foreign = wagtail.replace('action="/cms/login/"', 'action="https://sso.test/login/"')
-        # A GET submission would put the credentials in the request URL.
-        no_method = wagtail.replace(' method="post"', "")
-        get_button = wagtail.replace('type="submit"', 'type="submit" formmethod="get"')
-        # A present but empty formmethod is invalid, so browsers submit with GET.
-        empty_button = wagtail.replace('type="submit"', 'type="submit" formmethod=""')
-        moved_button = wagtail.replace(
-            'type="submit"', 'type="submit" formaction="https://sso.test/"'
-        )
+        # How the form submits is checked in Chromium before credentials are
+        # typed (tests/test_e2e_login_guard.py); preflight only identifies it.
+        two_forms = wagtail.replace("</form>", "</form>" + wagtail.split("class=\"login\">")[1])
         for body, ready in (
             (wagtail, True),
+            (wagtail.replace(' method="post"', ""), True),
             (generic, False),
             (lookalike, False),
-            (foreign, False),
-            (no_method, False),
-            (get_button, False),
-            (empty_button, False),
-            (moved_button, False),
+            (two_forms, False),
         ):
             with (
                 self.subTest(body=body),

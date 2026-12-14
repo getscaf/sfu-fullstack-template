@@ -46,7 +46,11 @@ must be able to reach the GraphQL endpoint using the application’s actual
 browser request and CORS policy. SSR must reach its separately configured
 upstream.
 
-Remote Wagtail smoke checks the login page. To exercise publishing in a
+Remote Wagtail smoke checks the login page. Before the publish scenario types
+credentials, the browser checks that the Wagtail login form posts to the
+backend's `/cms/login/`. It fails if ingress answers that POST with a 307 or
+308 redirect, because the browser would resend the credentials to the new
+address. To exercise publishing in a
 disposable HTTPS deployment, provision an editor scoped to a unique page and
 seed a unique intro marker on that page. Export the following values before
 running the same command:

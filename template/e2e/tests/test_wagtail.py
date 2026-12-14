@@ -51,6 +51,50 @@ def wagtail_login_form(page, login_url):
     return form, button
 
 
+def sign_in(page, login_url, username, password):
+    """Sign in through Wagtail's login form without leaking the credentials.
+
+    The form is checked before anything is typed. The browser then sends the
+    login POST only to login_url and does not follow a 307 or 308 redirect,
+    which would replay the credentials to the redirect target. Wagtail's own
+    302 becomes a GET, so it is passed back to the browser unchanged.
+    """
+    form, button = wagtail_login_form(page, login_url)
+    handled = []
+
+    def submit(route):
+        if route.request.method != "POST":
+            route.fallback()
+            return
+        response = route.fetch(max_redirects=0)
+        if response.status in (307, 308):
+            handled.append(response.headers.get("location") or "an unknown address")
+            route.abort()
+        else:
+            handled.append(None)
+            route.fulfill(response=response)
+
+    page.route(login_url, submit)
+    try:
+        form.locator("input[name=username]").fill(username)
+        form.locator("input[name=password]").fill(password)
+        button.click()
+        # Route handlers run while Playwright waits, so wait for this one.
+        for _ in range(300):
+            if handled:
+                break
+            page.wait_for_timeout(50)
+    finally:
+        page.unroute(login_url, submit)
+    assert handled, "The sign-in button did not send a login POST"
+    assert (
+        handled[0] is None
+    ), f"The login POST was redirected with its body to {handled[0]}"
+    # Wait only until the browser has left the login page; waiting for every
+    # dashboard asset to load is not needed and can stall behind a port-forward.
+    page.wait_for_url(lambda url: url != login_url, wait_until="commit")
+
+
 def test_wagtail_login_is_available(open_page, backend_url):
     page = open_page(backend_url)
     login = f"{backend_url}/cms/login/"
@@ -85,10 +129,12 @@ def test_editor_publishes_updated_intro(open_page, backend_url, public_url, next
     editor = open_page(backend_url)
     assert editor.goto(login_page).ok
     expect(editor).to_have_url(login_page)
-    form, sign_in = wagtail_login_form(editor, login_page)
-    form.locator("input[name=username]").fill(os.environ["E2E_WAGTAIL_USERNAME"])
-    form.locator("input[name=password]").fill(os.environ["E2E_WAGTAIL_PASSWORD"])
-    sign_in.click()
+    sign_in(
+        editor,
+        login_page,
+        os.environ["E2E_WAGTAIL_USERNAME"],
+        os.environ["E2E_WAGTAIL_PASSWORD"],
+    )
 
     assert editor.goto(edit_page).ok
     expect(editor).to_have_url(edit_page)

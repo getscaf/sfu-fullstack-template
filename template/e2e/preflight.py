@@ -8,7 +8,7 @@ import subprocess
 import time
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 
 from .targets import PreflightError, basic_credentials
 
@@ -320,17 +320,13 @@ def starter_homepage(response, nextjs):
 
 
 class LoginForms(HTMLParser):
-    """Collect the Wagtail login forms inside body#wagtail.
-
-    Each form records its attributes, whether it has a password field, and the
-    attributes of its submit buttons, which can override the method and URL.
-    """
+    """Count the Wagtail login forms with a password field inside body#wagtail."""
 
     def __init__(self):
         super().__init__()
         self.wagtail = False
-        self.form = None
-        self.forms = []
+        self.form = False
+        self.forms = 0
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -338,63 +334,26 @@ class LoginForms(HTMLParser):
             self.wagtail = attrs.get("id") == "wagtail"
         elif tag == "form":
             classes = (attrs.get("class") or "").split()
-            if self.wagtail and "login-form" in classes:
-                self.form = {"attrs": attrs, "password": False, "submitters": []}
-                self.forms.append(self.form)
-            else:
-                self.form = None
-        elif self.form is not None and tag in ("input", "button"):
-            kind = (
-                attrs.get("type") or ("submit" if tag == "button" else "text")
-            ).lower()
-            if tag == "input" and attrs.get("name") == "password":
-                self.form["password"] = True
-            if kind in ("submit", "image"):
-                self.form["submitters"].append(attrs)
+            self.form = self.wagtail and "login-form" in classes
+        elif tag == "input" and self.form and attrs.get("name") == "password":
+            self.forms += 1
+            self.form = False
 
     def handle_endtag(self, tag):
         if tag == "form":
-            self.form = None
+            self.form = False
 
 
-def posts_to(attrs, method_key, action_key, login_url, default_method, default_action):
-    """Return whether these attributes submit with POST to login_url.
-
-    A present override counts even when empty: browsers treat an empty or
-    invalid method as GET, and an empty action as the page's own URL.
-    """
-    method = (attrs[method_key] or "") if method_key in attrs else default_method
-    action = (attrs[action_key] or "") if action_key in attrs else default_action
-    return method.lower() == "post" and urljoin(login_url, action) == login_url
-
-
-def wagtail_login(html, login_url):
+def wagtail_login(html):
     """Return whether html is Wagtail's admin login, not any sign-in form.
 
-    The page needs exactly one Wagtail login form with a password field. The
-    form and every submit button must POST to login_url, so credentials never
-    go into a URL or to another address.
+    Preflight only identifies the page. Where and how the form submits is
+    checked in the browser, against the live form, before credentials are typed.
     """
     parser = LoginForms()
     parser.feed(html)
     parser.close()
-    forms = [form for form in parser.forms if form["password"]]
-    if len(forms) != 1 or not forms[0]["submitters"]:
-        return False
-    form = forms[0]["attrs"]
-    if not posts_to(form, "method", "action", login_url, "get", ""):
-        return False
-    return all(
-        posts_to(
-            button,
-            "formmethod",
-            "formaction",
-            login_url,
-            form.get("method") or "get",
-            form.get("action") or "",
-        )
-        for button in forms[0]["submitters"]
-    )
+    return parser.forms == 1
 
 
 def check_http(target, project, env):
@@ -417,7 +376,7 @@ def check_http(target, project, env):
             (
                 "Wagtail login",
                 f"{target.backend}/cms/login/",
-                lambda r: wagtail_login(r.text, f"{target.backend}/cms/login/"),
+                lambda r: wagtail_login(r.text),
             )
         )
     auth = basic_credentials(env) if target.mode == "remote" else None
