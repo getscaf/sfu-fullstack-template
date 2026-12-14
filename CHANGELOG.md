@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.20.0](https://github.com/getscaf/sfu-fullstack-template/compare/v1.19.2...v1.20.0) (2026-12-14)
+
+### Features
+
+* **e2e:** add generated project browser verification ([#239](https://github.com/getscaf/sfu-fullstack-template/issues/239)) ([431fa13](https://github.com/getscaf/sfu-fullstack-template/commit/431fa1321d9b4a152295ef9ed66c4831762dde0c))
+
 ## [1.19.2](https://github.com/getscaf/sfu-fullstack-template/compare/v1.19.1...v1.19.2) (2026-12-11)
 
 ### Bug Fixes
