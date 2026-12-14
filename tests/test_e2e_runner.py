@@ -196,6 +196,34 @@ class E2ERunnerTests(unittest.TestCase):
                 if expected:
                     self.assertIn("no scenario passed", stderr.getvalue())
 
+    def test_fixture_failure_reports_the_command_error(self):
+        message = "CommandError: E2E fixtures require config.settings.local with DEBUG enabled."
+        failing = [
+            sys.executable,
+            "-c",
+            "import sys; sys.stdin.read(); "
+            f"sys.stderr.write('noise\\n' * 50 + {message!r} + ' synthetic-password\\n'); "
+            "sys.exit(1)",
+        ]
+        with patch.object(e2e.time, "sleep"):
+            with self.assertRaises(PreflightError) as failure:
+                e2e.run_fixture(failing, dict(os.environ), "synthetic-password")
+            text = str(failure.exception)
+            self.assertIn(message, text)
+            self.assertNotIn("synthetic-password", text)
+            self.assertLess(len(text), 2500)
+            timeout = subprocess.TimeoutExpired(["kubectl"], 30)
+            with (
+                patch.object(e2e.subprocess, "run", side_effect=timeout),
+                self.assertRaisesRegex(PreflightError, "timed out after 30 seconds"),
+            ):
+                e2e.run_fixture(["kubectl"], {})
+            with (
+                patch.object(e2e.subprocess, "run", side_effect=FileNotFoundError(2, "No such file")),
+                self.assertRaisesRegex(PreflightError, "could not start kubectl"),
+            ):
+                e2e.run_fixture(["kubectl"], {})
+
     def test_logged_output_redacts_configured_credentials(self):
         secret = "live-output-secret"
         with tempfile.TemporaryDirectory() as directory:

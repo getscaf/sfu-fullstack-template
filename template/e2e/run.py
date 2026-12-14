@@ -394,6 +394,24 @@ def publish_passed(report):
     )
 
 
+def fixture_failure(command, error, env, password):
+    """Describe why a fixture command failed, without credentials."""
+    if isinstance(error, subprocess.TimeoutExpired):
+        return f"the command timed out after {error.timeout:g} seconds."
+    if isinstance(error, OSError):
+        return f"could not start {command[0]} ({error.strerror or error})."
+    output = (
+        getattr(error, "stderr", "") or getattr(error, "stdout", "") or ""
+    ).strip()
+    # Keep the end, where Django prints the error, and bound its size.
+    detail = "\n".join(output.splitlines()[-10:])[-1500:]
+    if password:
+        detail = detail.replace(password, "[redacted]")
+    detail = redact(detail, env)
+    code = getattr(error, "returncode", "unknown")
+    return f"the command exited with status {code}." + (f"\n{detail}" if detail else "")
+
+
 def fixture_command(project, env, operation, key, email):
     interactive = ["-i"] if operation == "seed" else []
     return kubectl(project, env, request_timeout="25s") + [
@@ -426,13 +444,14 @@ def run_fixture(command, env, password=None):
                 check=True,
             )
             break
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, subprocess.SubprocessError) as error:
             if attempt == 0:
                 time.sleep(1)
                 continue
             action = "seed" if password else "clean up"
             raise PreflightError(
-                f"Could not {action} the owned local Wagtail fixture. "
+                f"Could not {action} the owned local Wagtail fixture: "
+                f"{fixture_failure(command, error, env, password)}\n"
                 "Check the backend in Tilt and verify fixture ownership."
             ) from None
     if not password:
