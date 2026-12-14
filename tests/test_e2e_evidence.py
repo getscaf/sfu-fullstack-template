@@ -7,7 +7,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from template.e2e.evidence import parse_allowlist, promote
+from template.e2e.evidence import (
+    capture_screen,
+    parse_allowlist,
+    promote,
+    requested_captures,
+)
 from template.e2e.targets import PreflightError
 
 
@@ -81,3 +86,63 @@ class E2EEvidenceTests(unittest.TestCase):
                 shutil.rmtree(stages[0])
                 expected = b"previous screenshot" if rollback else b"new screenshot"
                 self.assertEqual((destination / "home.png").read_bytes(), expected)
+
+    def test_failed_capture_leaves_no_file_and_keeps_the_committed_screenshot(self):
+        class Page:
+            def __init__(self, fail_at):
+                self.fail_at = fail_at
+
+            def wait_for_function(self, *args, **kwargs):
+                if self.fail_at == "fonts":
+                    raise RuntimeError("page closed")
+
+            def screenshot(self, **kwargs):
+                if self.fail_at == "screenshot":
+                    raise RuntimeError("page closed")
+                return b"\x89PNG\r\n\x1a\nnew"
+
+        for fail_at in ("fonts", "screenshot"):
+            with self.subTest(fail_at=fail_at), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                report, committed = root / "reports" / "run-1", root / "docs"
+                report.mkdir(parents=True)
+                committed.mkdir()
+                (committed / "home.png").write_bytes(b"\x89PNG\r\n\x1a\nold")
+                env = {"SCAF_E2E_REPORT_DIR": str(report), "SCAF_E2E_CAPTURE_NAMES": "home"}
+                requested_captures.cache_clear()
+                try:
+                    with patch.dict(os.environ, env):
+                        with self.assertRaises(RuntimeError):
+                            capture_screen(Page(fail_at), "home")
+                finally:
+                    requested_captures.cache_clear()
+                self.assertEqual(list((report / "screenshots").iterdir()), [])
+                with self.assertRaisesRegex(PreflightError, "not captured: home.png"):
+                    promote(report, ("home",), committed)
+                self.assertEqual(
+                    (committed / "home.png").read_bytes(), b"\x89PNG\r\n\x1a\nold"
+                )
+
+    def test_capture_writes_the_screenshot_under_its_name(self):
+        class Page:
+            def wait_for_function(self, *args, **kwargs):
+                pass
+
+            def screenshot(self, **kwargs):
+                return b"\x89PNG\r\n\x1a\nnew"
+
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory)
+            env = {"SCAF_E2E_REPORT_DIR": str(report), "SCAF_E2E_CAPTURE_NAMES": "home"}
+            requested_captures.cache_clear()
+            try:
+                with patch.dict(os.environ, env):
+                    capture_screen(Page(), "home")
+                    # A second capture under the same name must not replace the first.
+                    with self.assertRaises(FileExistsError):
+                        capture_screen(Page(), "home")
+            finally:
+                requested_captures.cache_clear()
+            shots = report / "screenshots"
+            self.assertEqual([path.name for path in shots.iterdir()], ["home.png"])
+            self.assertEqual((shots / "home.png").read_bytes(), b"\x89PNG\r\n\x1a\nnew")

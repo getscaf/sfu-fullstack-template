@@ -42,17 +42,28 @@ def capture_screen(page, name):
     directory = Path(os.environ["SCAF_E2E_REPORT_DIR"]) / "screenshots"
     directory.mkdir(exist_ok=True)
     path = directory / f"{name}.png"
-    with path.open("xb") as output:
-        page.wait_for_function("document.fonts.status === 'loaded'", timeout=10_000)
-        output.write(
-            page.screenshot(
-                animations="disabled",
-                caret="hide",
-                scale="css",
-                timeout=10_000,
-                style="nextjs-portal, #djDebug { display: none !important; }",
-            )
-        )
+    if path.exists():
+        raise FileExistsError(f"Screenshot {name} was already captured in this run.")
+    page.wait_for_function("document.fonts.status === 'loaded'", timeout=10_000)
+    image = page.screenshot(
+        animations="disabled",
+        caret="hide",
+        scale="css",
+        timeout=10_000,
+        style="nextjs-portal, #djDebug { display: none !important; }",
+    )
+    # Only a complete image may appear under its name, because promotion treats
+    # any file there as captured. Write it aside, then link it in place; the
+    # link fails if the name exists, so one capture never replaces another.
+    descriptor, partial = tempfile.mkstemp(
+        prefix=f".{name}-", suffix=".partial", dir=directory
+    )
+    try:
+        with os.fdopen(descriptor, "wb") as output:
+            output.write(image)
+        os.link(partial, path)
+    finally:
+        os.unlink(partial)
 
 
 def promote(report, requested, destination):
