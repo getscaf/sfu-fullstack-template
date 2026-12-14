@@ -67,6 +67,9 @@ test: backend-test frontend-test  ## Run all tests
 test: backend-test  ## Run all tests
 {% endif %}
 
+e2e-test: ## Run the browser E2E suite; reuses this project's running Tilt or starts a disposable kind cluster
+	bash e2e/scripts/e2e-run.sh
+
 ## Development Targets
 
 setup:
@@ -187,6 +190,6 @@ help: ## Show the list of all the commands and their help text
 		/^## .*/ {match($$0, "## (.+)$$"); txt=substr($$0,4,RLENGTH);printf "\n\033[33m%s\033[0m\n", txt ; target=""} \
 	' $(MAKEFILE_LIST)
 
-.PHONY: help check-lint-and-formatting ci ensure-uv secure build build-dev outdated pipdeptree compile destroy-data load-dump clean clean-dev squeaky_clean update check-sandbox-release check-staging-release check-prod-release
+.PHONY: help e2e-test check-lint-and-formatting ci ensure-uv secure build build-dev outdated pipdeptree compile destroy-data load-dump clean clean-dev squeaky_clean update check-sandbox-release check-staging-release check-prod-release
 
 .DEFAULT_GOAL := help

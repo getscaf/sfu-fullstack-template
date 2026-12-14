@@ -27,11 +27,10 @@ const httpLink = new HttpLink({
 
 const authLink = setContext((_, { headers }) => {
   const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null
+  // Send no header without a token: an empty one would replace the browser's
+  // Basic Auth credentials on protected deployments.
   return {
-    headers: {
-      ...headers,
-      authorization: token ? `Bearer ${token}` : ''
-    }
+    headers: token ? { ...headers, authorization: `Bearer ${token}` } : headers
   }
 })
 
