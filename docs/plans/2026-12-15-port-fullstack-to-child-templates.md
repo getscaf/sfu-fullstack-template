@@ -104,10 +104,15 @@ Follow-ups (not in this plan): nightly pin-update workflow per child; back-port 
 
 The pattern every child copied. Fix it once here, then reuse it in Tasks 2–6.
 
-**Files:** `getscaf/template-starter`: its `copier.yml` `_exclude`, its `template/.scaf/post-copy.py` (`prune_files`), its render test.
+`template-starter` generates in two layers. Only layer B matters for Compose:
 
-- [ ] **Step 1:** Add a render test case per value of `task_runner`, `ci_provider` and `enable_semantic_release` that renders with tasks skipped (`$TOOLS/render_no_tasks.py`) and asserts only the chosen runner file, only the chosen CI files, and no semantic-release files when off. Run → FAIL.
-- [ ] **Step 2:** Move every `prune_files` rule into a Jinja-conditional file or folder name, for example `template/{% if copier__task_runner == 'make' %}Makefile{% endif %}` and `template/.github/workflows/{% if copier__enable_semantic_release %}semantic-release.yaml{% endif %}`. An empty rendered name is skipped. Do **not** use templated `_exclude` entries: Copier 8.1.0 does not render them (checked 2026-12-15). Delete `prune_files`. Run → PASS, and the existing render tests still pass. Commit `fix: prune optional files at render time, not in tasks`.
+- **Layer A, starter generation** (`template/.scaf/starter-post-copy.py.jinja`, run once when someone creates a new template): copies the new template repo's own runner, workflows and release assets into place, and prunes the new template's `template/` by the starter answers. It never runs under Compose. Keep its behavior and outputs; only update paths it touches if layer B renames them.
+- **Layer B, project generation** (`template/template/.scaf/post-copy.py.jinja`, which becomes the child's `template/.scaf/post-copy.py`): `prune_files` deletes project files by the child's own answers (`task_runner`, `ci_provider`, `enable_semantic_release`, `enable_secret_scanning`). Compose skips this task, so this is what moves to render time.
+
+**Files:** `template/template/**` (renamed files), `template/template/.scaf/post-copy.py.jinja` (`prune_files` removed), `template/.scaf/starter-post-copy.py.jinja` (paths only, if needed), `Makefile` render test targets.
+
+- [ ] **Step 1:** Extend the render test: for each starter cell, generate a template from the starter (normal `copier copy --trust`; layer A may run), then for each child cell of the generated template run `$TOOLS/check-compose-safe.sh <generated> ... --present <chosen runner file and CI file> --absent <the others>`, covering every value of `task_runner`, `ci_provider`, `enable_semantic_release` and `enable_secret_scanning`. Run → FAIL.
+- [ ] **Step 2:** In `template/template/`, give each file that `prune_files` deletes a Jinja-conditional file or folder name, wrapped in `{% raw %}…{% endraw %}` so the starter render emits it unchanged (as the answers-file name already is), for example `template/template/{% raw %}{% if copier__task_runner == 'make' %}Makefile{% endif %}{% endraw %}`. An empty rendered name is skipped. Do **not** use templated `_exclude` entries: Copier 8.1.0 does not render them (checked 2026-12-15). Delete `prune_files`. Run → PASS; the existing starter render tests (`make test-template-render`) still pass, and a template generated with each starter cell still contains its root runner and workflows from layer A. Commit `fix: prune optional files at render time, not in tasks`.
 
 ### Task 2: Django template
 
