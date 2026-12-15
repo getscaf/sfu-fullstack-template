@@ -72,6 +72,10 @@ Scaf does not merge YAML (§6). A child is safe to compose when:
 2. Tasks do only repository bootstrap (git init, create repo, set the
    remote, `init-dev.sh`, initial commit). Standalone use keeps them; the
    parent excludes them and runs one bootstrap task of its own.
+   `init-dev.sh` may only create untracked local state (`.venv/`,
+   `node_modules/`, git hooks, `.env.local` from its example). It must not
+   change a rendered file: it installs from the committed locks and never
+   regenerates them, so committed pins (D1) survive a normal copy.
 3. It renders under Copier 8.1.0.
 4. New files use their own paths (own workflow names, Taskfile or Make
    includes, own Terraform files) so the parent needs no merge rule.

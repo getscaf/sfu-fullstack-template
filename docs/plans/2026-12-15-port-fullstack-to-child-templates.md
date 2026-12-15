@@ -30,6 +30,7 @@
 3. **Kubernetes-only assumptions in Docker Compose children:** settings or env vars that the full stack sets in `k8s/base/app.configmap.yaml` must have a Docker Compose or `.env` equivalent in Django and Next.js.
 4. **Child improvements reverted by context drift:** a hunk that applies "cleanly" but replaces a child-only line. Review each port diff against the child's own history (`git log -p -- <file>`) before committing.
 5. **Standalone use still works after compose-safety changes:** moving file pruning from tasks into Jinja paths must leave a normal `copier copy` (tasks on) with the same files as before for every render cell.
+6. **Tasks-on and tasks-off renders match:** for every render cell of Django and Next.js, diff a normal `copier copy --trust` (with `init-dev.sh` run, `gh`/`glab` absent) against the tasks-off render from `render_no_tasks.py`. Allowed differences only: `.git/`, `tasks.py`/`.scaf/`, and untracked local state (`.venv/`, `node_modules/`, `.env.local`). Any other added, missing or changed file fails. The compose check's placeholder scan alone does not prove this.
 
 ## Baseline: compose-safety today (2026-12-15)
 
@@ -141,10 +142,10 @@ The pattern every child copied. Fix it once here, then reuse it in Tasks 2–6.
 Port the Django queue (see Port queues) in order, one commit each, with `$TOOLS/port-commit.sh $F <sha> django <worktree> <paths>`. Steps 1–3 below add their tests when the queue reaches that commit.
 
 - [ ] **Step 1 (#187):** Add a render test case with `copier__use_celery=true` that fails if `backend/<slug>/celery.py` exists or `celery_app.py` is missing. Run → FAIL. Port. Run → PASS. Commit.
-- [ ] **Step 2 (#198, D1):** Add a render test asserting the generated project has `.python-version` and `backend/requirements/base.txt`, and `check-compose-safe.sh` reports no `__PYTHON_` placeholder. Run → FAIL. Port; remove `scripts/update-python-version.sh` and its `_tasks` entry. Run → PASS. Commit.
+- [ ] **Step 2 (#198, D1):** Add a render test asserting the generated project has `.python-version` and `backend/requirements/base.txt`, and `check-compose-safe.sh` reports no `__PYTHON_` placeholder. Run → FAIL. Port; remove `scripts/update-python-version.sh` and its `_tasks` entry. In `scripts/init-dev.sh`, drop the four `uv pip compile` lines (install from the committed `requirements/*.txt`), and install the release tooling with `npm ci` from a committed `package.json`/`package-lock.json` instead of `xargs npm install < dependencies-*.txt`. Run → PASS. Commit.
 - [ ] **Step 3 (#200):** Add render cells `use_wagtail ∈ {false,true}` × `create_nextjs_frontend ∈ {false,true}`. Each must render, pass `python -m compileall backend`, and with Wagtail on, contain `backend/<slug>/cms/models.py`. Run → FAIL. Port; add both questions; carry k8s configmap env vars into `docker-compose.yml`/`env.example`. Run → PASS. Commit.
 - [ ] **Step 4:** Port the remaining Django queue entries in queue order. Run render tests after each one, then commit.
-- [ ] **Step 5 (compose-safe):** Apply Task 1's conditional-name pattern in place of `tasks.py`'s `remove(...)` calls. Run `check-compose-safe.sh` for every render cell, with `--present`/`--absent` for the files the old `remove(...)` calls handled → OK (only `tasks.py` noted). Commit `fix: make template safe to render without tasks`.
+- [ ] **Step 5 (compose-safe):** Apply Task 1's conditional-name pattern in place of `tasks.py`'s `remove(...)` calls. Run `check-compose-safe.sh` for every render cell, with `--present`/`--absent` for the files the old `remove(...)` calls handled → OK (only `tasks.py` noted), and the tasks-on/tasks-off diff (Review Focus 6) passes for every cell. Commit `fix: make template safe to render without tasks`.
 - [ ] **Step 6:** Render with Wagtail and Celery on, run the generated project's backend tests in Docker Compose (`docker compose run --rm django pytest`). Expected: pass.
 
 ### Task 3: Next.js template
@@ -156,10 +157,10 @@ Port the Django queue (see Port queues) in order, one commit each, with `$TOOLS/
 
 Port the Next.js queue (see Port queues) in order. Steps 1–3 run in that order.
 
-- [ ] **Step 1 (#198, D1):** Add a render cell assertion: no `__NODE_LTS_VERSION__` anywhere in output, and `.node-version` exists and matches the Dockerfile's Node major. Run → FAIL. Port; remove `scripts/update-node-version.sh` and its `_tasks` entry. Run → PASS. Commit.
+- [ ] **Step 1 (#198, D1):** Add a render cell assertion: no `__NODE_LTS_VERSION__` anywhere in output, and `.node-version` exists and matches the Dockerfile's Node major. Run → FAIL. Port; remove `scripts/update-node-version.sh` and its `_tasks` entry. `scripts/init-dev.sh` already installs with `npm ci` and only creates `.env.local`, which is allowed local state. Run → PASS. Commit.
 - [ ] **Step 2 (#200):** Add render cells with `use_wagtail=true`: `npm ci && npm run build && npm test` pass in the output. Run → FAIL. Port (paths rewritten from `frontend/`). Run → PASS. Commit.
 - [ ] **Step 3:** Port #221, then #239, with render tests after each. Commit each.
-- [ ] **Step 4 (compose-safe):** As Task 2 Step 5. `package.json` stays in every cell (it is the app's own); `--absent .releaserc.json` when release is off. `check-compose-safe.sh` → OK for every cell. Commit.
+- [ ] **Step 4 (compose-safe):** As Task 2 Step 5. `package.json` stays in every cell (it is the app's own); `--absent .releaserc.json` when release is off. `check-compose-safe.sh` → OK and the Review Focus 6 diff passes for every cell. Commit.
 
 ### Task 4: Talos template
 
