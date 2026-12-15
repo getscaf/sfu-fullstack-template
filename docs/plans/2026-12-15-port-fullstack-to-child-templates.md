@@ -50,19 +50,19 @@ The Django, Next.js and Argo CD pruning comes from `template-starter` (`prune_fi
 
 ## Ledger
 
-`P` = port, `S` = skip, `X` = parent-owned (stays in the full stack), `D` = goes to the new DevX template, `✓` = already in child, `?` = inspect during the task (rule given).
+`P` = port, `S` = skip, `X` = parent-owned (stays in the full stack), `D` = goes to the new DevX template, `✓` = already in child, no `?` cells remain: each was checked against the child on 2026-12-15.
 
 | Upstream | Django | Next.js | Argo CD | Talos | semrel |
 |---|---|---|---|---|---|
 | #148 runner disk space (`f277011`) | S (full stack CI) | S | S | S | S |
-| #150 black 26 / isort 7 (`caef22f`) | ? port the reformatted Python only; Django has no black/isort hooks, so skip the hook bump (hook bump → D) | S | S | S | S |
-| #154 kind context name (`fb0c65d`) | S (no kind) | S | S | S | S | 
+| #150 black 26 / isort 7 (`caef22f`) | P the reformatted Python only; Django has no black/isort hooks, so skip the hook bump (hook bump → D) | S | S | S | S |
+| #154 kind context name (`fb0c65d`) | S (no kind) | S | S | S | S |
 | #155 timezone test data (`38323ad`) | S (full stack test data) | S | S | S | S |
 | #160 TerraformPlanRole (`a886bb7`) | – | – | – | P assume-role policy only, attached to the role in `terraform/github/oidc.tf`; ECR push policy → X | – |
 | #161 scaf release bot (`4723219`) | ✓ | ✓ | ✓ | P (repo root `.github/workflows/semantic-release.yaml`) | ✓ |
-| #162 aws auth check (`a174dc4`) | ? port if `EXPIRES_EPOCH" -le` exists | ? same | ? same | P | – |
-| #146 `.envrc.example` (`bfa20e5`) | P (also D) | ? port if Next.js has `.envrc` | – | ? same | – |
-| #167 nix eslint/prettier (`4fd8556`) | ? port if flake has `nodePackages` | P | – | ✓ | – |
+| #162 aws auth check (`a174dc4`) | S (no `EXPIRES_EPOCH` check) | S (same) | S (same) | P | – |
+| #146 `.envrc.example` (`bfa20e5`) | P (also D) | S (no `.envrc`) | – | S (no `.envrc`) | – |
+| #167 nix eslint/prettier (`4fd8556`) | S (flake has no `nodePackages`) | S (no `flake.nix`) | – | P (`flake.nix` still uses `nodePackages.eslint`/`.prettier`) | – |
 | #169 pinning ADR (`f961064`) | S (docs) | S | S | S | S |
 | #184 unblock frontend build (`4a8e7e6`) | – | ✓ | – | – | – |
 | #185 celery init containers (`27364ac`) | X | – | – | – | – |
@@ -70,20 +70,36 @@ The Django, Next.js and Argo CD pruning comes from `template-starter` (`prune_fi
 | #188 VSCode debugger (`d831fef`) | P `utils/debugger.py`, `docs/debug.md`; merge `.vscode/launch.json` into Django's existing one; Tilt/k8s → X | S (no debugpy) | – | – | – |
 | #190 vite devDependency (`92be587`) | – | ✓ | – | – | – |
 | #193, #194 node LTS at bootstrap | S (superseded by #198) | ✓ (replaced in #198 task) | – | – | – |
-| #198 CI for pinning (`d2d3e52`) | P generated-project half (D1) | P generated-project half (D1) | – | ? `.node-version`/flake only | ? `node-version-file` in release workflow |
+| #198 CI for pinning (`d2d3e52`) | P generated-project half (D1) | P generated-project half (D1) | – | S (no app Node runtime; flake Node is lint tooling, which DevX will own) | S (keep the child's committed Node `22` in `semantic-release.yml.jinja`; it has no `.node-version` to point at) |
 | #200 Wagtail (`628895e`) | P backend half + questions | P frontend half + question | S | X (CloudFront/S3) | – |
 | #202 Sealed Secrets URL (`b06e479`) | – | – | P | – | – |
 | #203 immutable OIDC subjects (`4725db4`) | – | – | – | P `terraform/github/oidc.tf`, `terraform/README.md` | – |
 | #212 helm charts (`665b231`) | – | – | P `argocd/`, `bootstrap-cluster/argocd.yaml` | P cluster hunks only: `bootstrap-cluster/Taskfile.yml` (Kubernetes version, Talos installer), `talos.yaml`, `k3s.yaml` (after Task 4 step 3), `patches/`, `terraform/*/outputs.tf`, `variables.tf`. Not `bootstrap-cluster/argocd.yaml` or the `ARGOCD_VERSION` line in `.env`: Talos has no Argo CD bootstrap, and Argo CD owns them | – |
 | #215 e2e on Tilt (`858fc48`) | – | – | – | – | – (X) |
 | #216, #240 nightly PR automation | S (full stack repo) | S | S | S | S |
-| #221 frontend runtime pins (`dd7606b`) | – | P (after #198) | – | ? flake node bump if Talos flake has node | – |
+| #221 frontend runtime pins (`dd7606b`) | – | P (after #198; no `flake.nix` hunk, Next.js has none) | – | S (as #198) | – |
 | #222 backend runtime pins (`f7f223f`) | P (after #198) | – | – | – | – |
 | #223 python pins (`196ff38`) | P (after #198) | – | – | – | – |
 | #225 Docker check (`cefb881`) | P (`tasks.py`; standalone only, Compose skips it) | S (Docker optional) | – | – | – |
 | #226 docs: docker running (`e32a4c8`) | S (full stack `.github/README.md`) | S | S | S | S |
-| #231 resumable teardown (`a124761`) | – | – | ? only `template/Taskfile.yml` hunks that touch Argo CD | P `modules/base/cluster-secrets.tf`, the `disposable` variable in `modules/base/variables.tf`, `sandbox/cluster.tf` (`teardown_disposable` local and `disposable` argument), `sandbox/teardown-policy.json`, the `cluster_secret_arns` root outputs in `prod`→`production`, `staging`, `sandbox` (plus `teardown_disposable` in sandbox), `copier__disposable_sandbox`, and the `talos.yaml`/`k3s.yaml`/Taskfile hunks that read `cluster_secret_arns` and write cluster secrets; teardown script, S3, ECR → X | – |
+| #231 resumable teardown (`a124761`) | – | – | S (no Argo CD hunks in #231) | P `modules/base/cluster-secrets.tf`, the `disposable` variable in `modules/base/variables.tf`, `sandbox/cluster.tf` (`teardown_disposable` local and `disposable` argument), `sandbox/teardown-policy.json`, the `cluster_secret_arns` root outputs in `prod`→`production`, `staging`, `sandbox` (plus `teardown_disposable` in sandbox), `copier__disposable_sandbox`, and the `talos.yaml`/`k3s.yaml`/Taskfile hunks that read `cluster_secret_arns` and write cluster secrets; teardown script, S3, ECR → X | – |
 | #239 browser e2e (`431fa13`) | P `config/urls.py`, `cms/e2e_fixtures.py`, `scaf_e2e_seed`/`scaf_e2e_cleanup`, test (with Wagtail) | P `lib/apolloClient.ts` | – | – | – (X) |
+| `6ee59ef` fix: template URL (no PR) | S (full stack `.github/README.md`) | S | S | S | S |
+| `chore(release)` commits | S (release bookkeeping) | S | S | S | S |
+
+Reconcile check: `git log --no-merges --format="%h %s" f277011^..9b2f143 | grep -v "chore(release)"` must list exactly the rows above (33 commits; checked 2026-12-15).
+
+### Port queues
+
+The authoritative order for each child: upstream commit date, oldest first. Task steps that add tests or questions run inside this order, at the commit they belong to.
+
+| Child | Queue |
+|---|---|
+| Django | #150, #146, #187, #188, #198, #200, #225, #222, #223, #239 |
+| Next.js | #198, #200, #221, #239 |
+| Argo CD | #202, #212 |
+| Talos | #160, #161, #162, #167, #203, k3s import (Task 4 Step 3), #212, #231 |
+| semantic-release | none (compose safety only) |
 
 Follow-ups (not in this plan): nightly pin-update workflow per child; back-port Talos's unique Terraform state bucket name to the full stack; Bitbucket support in children.
 
@@ -121,27 +137,27 @@ The pattern every child copied. Fix it once here, then reuse it in Tasks 2–6.
 **Interfaces:**
 - Produces: questions `copier__use_wagtail` (bool, default false) and `copier__create_nextjs_frontend` (bool, default **false** in Django; true in the full stack). The parent maps both one-to-one.
 
-Port in this order, one commit each, with `$TOOLS/port-commit.sh $F <sha> django <worktree> <paths>`: #146, #150, #187, #188, #198, #200, #222, #223, #225, #239.
+Port the Django queue (see Port queues) in order, one commit each, with `$TOOLS/port-commit.sh $F <sha> django <worktree> <paths>`. Steps 1–3 below add their tests when the queue reaches that commit.
 
 - [ ] **Step 1 (#187):** Add a render test case with `copier__use_celery=true` that fails if `backend/<slug>/celery.py` exists or `celery_app.py` is missing. Run → FAIL. Port. Run → PASS. Commit.
 - [ ] **Step 2 (#198, D1):** Add a render test asserting the generated project has `.python-version` and `backend/requirements/base.txt`, and `check-compose-safe.sh` reports no `__PYTHON_` placeholder. Run → FAIL. Port; remove `scripts/update-python-version.sh` and its `_tasks` entry. Run → PASS. Commit.
 - [ ] **Step 3 (#200):** Add render cells `use_wagtail ∈ {false,true}` × `create_nextjs_frontend ∈ {false,true}`. Each must render, pass `python -m compileall backend`, and with Wagtail on, contain `backend/<slug>/cms/models.py`. Run → FAIL. Port; add both questions; carry k8s configmap env vars into `docker-compose.yml`/`env.example`. Run → PASS. Commit.
-- [ ] **Step 4:** Port the rest of the Django column, oldest first. Run render tests after each one, then commit.
+- [ ] **Step 4:** Port the remaining Django queue entries in queue order. Run render tests after each one, then commit.
 - [ ] **Step 5 (compose-safe):** Apply Task 1's conditional-name pattern in place of `tasks.py`'s `remove(...)` calls. Run `check-compose-safe.sh` for every render cell, with `--present`/`--absent` for the files the old `remove(...)` calls handled → OK (only `tasks.py` noted). Commit `fix: make template safe to render without tasks`.
 - [ ] **Step 6:** Render with Wagtail and Celery on, run the generated project's backend tests in Docker Compose (`docker compose run --rm django pytest`). Expected: pass.
 
 ### Task 3: Next.js template
 
-**Files:** template root (full stack `frontend/*`), `template/Dockerfile`, `template/.node-version`, `template/package-lock.json`, `template/.github/workflows/*.yaml`, `template/.gitlab-ci.yml`, `template/flake.nix`, `template/Makefile`, `template/scripts/update-node-version.sh` (removed), `scripts/render-tests.py`, `copier.yml`.
+**Files:** template root (full stack `frontend/*`), `template/Dockerfile`, `template/.node-version`, `template/package-lock.json`, `template/.github/workflows/*.yaml`, `template/.gitlab-ci.yml`, `template/Makefile`, `template/scripts/update-node-version.sh` (removed), `scripts/render-tests.py`, `copier.yml`.
 
 **Interfaces:**
 - Produces: question `copier__use_wagtail` (bool, default false).
 
-Order: #167, #198, #200, #221, #239.
+Port the Next.js queue (see Port queues) in order. Steps 1–3 run in that order.
 
 - [ ] **Step 1 (#198, D1):** Add a render cell assertion: no `__NODE_LTS_VERSION__` anywhere in output, and `.node-version` exists and matches the Dockerfile's Node major. Run → FAIL. Port; remove `scripts/update-node-version.sh` and its `_tasks` entry. Run → PASS. Commit.
 - [ ] **Step 2 (#200):** Add render cells with `use_wagtail=true`: `npm ci && npm run build && npm test` pass in the output. Run → FAIL. Port (paths rewritten from `frontend/`). Run → PASS. Commit.
-- [ ] **Step 3:** Port #167, #221, #239 oldest first, with render tests after each. Commit each.
+- [ ] **Step 3:** Port #221, then #239, with render tests after each. Commit each.
 - [ ] **Step 4 (compose-safe):** As Task 2 Step 5. `package.json` stays in every cell (it is the app's own); `--absent .releaserc.json` when release is off. `check-compose-safe.sh` → OK for every cell. Commit.
 
 ### Task 4: Talos template
@@ -152,15 +168,15 @@ Order: #167, #198, #200, #221, #239.
 - Produces: questions `copier__operating_system` (`k3s` | `talos`, default `talos`) and `copier__disposable_sandbox` (bool, default false); output `cluster_secret_arns` from `terraform/modules/base`.
 
 - [ ] **Step 1:** Add `scripts/test-template-render.sh` (Argo CD's pattern): render each cell to a temp dir, fail on leftover `{{ copier__`, run `terraform fmt -check -recursive` and `terraform -chdir=<env> init -backend=false && terraform validate` for `production`, `staging`, `sandbox`, `bootstrap`, `github`, and run `check-compose-safe.sh`. Add a CI workflow that runs it. Run → PASS on the untouched branch. Commit `test: add template render checks`.
-- [ ] **Step 2:** Port #161, #162, #203 oldest first. Run render checks after each. Commit each.
+- [ ] **Step 2:** Port the Talos queue up to and including #203 (#160 Talos part, #161, #162, #167, #203), in order. Run render checks after each. Commit each.
 - [ ] **Step 3 (k3s):** Add a cell `operating_system=k3s` that asserts `bootstrap-cluster/k3s.yaml` exists and `talos.yaml` does not. Run → FAIL. Bring `copier__operating_system`, `bootstrap-cluster/k3s.yaml` and the full stack's `{% if copier__operating_system %}` branches in `terraform/` and `bootstrap-cluster/` from `$F` at `9b2f143`, adapted to the child's `production` naming. Run → PASS. Commit `feat: support k3s clusters`.
-- [ ] **Step 4:** Port #212 with an explicit pathspec that leaves out `template/bootstrap-cluster/argocd.yaml`; drop the `ARGOCD_VERSION` hunk of `.env` by hand. After the port, `grep -rni argocd template/bootstrap-cluster` → no new matches. Then the Talos parts of #160 and #231 named in the ledger. Each Terraform env must `validate`. For #231, the render check also asserts that `production`, `staging` and `sandbox` each declare `output "cluster_secret_arns"`, because the bootstrap tasks run `tofu output -json cluster_secret_arns` from the environment root; adjust `module.cluster` to the child's module name if it differs. Commit each.
+- [ ] **Step 4:** Port #212 with an explicit pathspec that leaves out `template/bootstrap-cluster/argocd.yaml`; drop the `ARGOCD_VERSION` hunk of `.env` by hand. After the port, `grep -rni argocd template/bootstrap-cluster` → no new matches. Then the Talos part of #231 named in the ledger. Each Terraform env must `validate`. For #231, the render check also asserts that `production`, `staging` and `sandbox` each declare `output "cluster_secret_arns"`, because the bootstrap tasks run `tofu output -json cluster_secret_arns` from the environment root; adjust `module.cluster` to the child's module name if it differs. Commit each.
 
 ### Task 5: Argo CD template
 
 **Files:** `template/k8s/argocd/**`, `template/Taskfile.yml`, `copier.yml`, `template/.scaf/post-copy.py`.
 
-Order: #162 (if applicable), #202, #212, #231 (if applicable).
+Port the Argo CD queue (see Port queues) in order.
 
 - [ ] **Step 1:** Port each, resolve rejects by hand (traefik and `bootstrap/argocd.yaml` reject for #212 because of the child's layout), run `bash scripts/test-template-render.sh`, commit each.
 - [ ] **Step 2:** `grep -rn bitnami-labs template/` → no output.
@@ -168,7 +184,7 @@ Order: #162 (if applicable), #202, #212, #231 (if applicable).
 
 ### Task 6: semantic-release template
 
-- [ ] **Step 1:** Compare `template/.github/workflows/semantic-release.yaml.jinja` with the full stack's. Port `node-version-file: '.node-version'` only if the child pins Node in that workflow. Otherwise record "nothing to port" in the PR.
+- [ ] **Step 1:** Nothing to port (see ledger: #161 ✓, #198 S). Record that in the PR.
 - [ ] **Step 2 (compose-safe):** Replace `post-copy.py`'s provider pruning with conditional names, so only the chosen provider's CI file renders. `check-compose-safe.sh` for each `semantic_release__ci_provider` value, with `--present` for its CI file and `--absent` for the other three → OK. Commit.
 
 ### Task 7: DevX template (new repo `getscaf/devx-template`)
