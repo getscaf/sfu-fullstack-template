@@ -146,7 +146,7 @@ Port the Django queue (see Port queues) in order, one commit each, with `$TOOLS/
 - [ ] **Step 3 (#200):** Add render cells `use_wagtail ∈ {false,true}` × `create_nextjs_frontend ∈ {false,true}`. Each must render, pass `python -m compileall backend`, and with Wagtail on, contain `backend/<slug>/cms/models.py`. Run → FAIL. Port; add both questions; carry k8s configmap env vars into `docker-compose.yml`/`env.example`. Run → PASS. Commit.
 - [ ] **Step 4:** Port the remaining Django queue entries in queue order. Run render tests after each one, then commit.
 - [ ] **Step 5 (compose-safe):** Apply Task 1's conditional-name pattern in place of `tasks.py`'s `remove(...)` calls. Run `check-compose-safe.sh` for every render cell, with `--present`/`--absent` for the files the old `remove(...)` calls handled → OK (only `tasks.py` noted), and the tasks-on/tasks-off diff (Review Focus 6) passes for every cell. Commit `fix: make template safe to render without tasks`.
-- [ ] **Step 6:** Render with Wagtail and Celery on, run the generated project's backend tests in Docker Compose (`docker compose run --rm django pytest`). Expected: pass.
+- [ ] **Step 6:** Render with Wagtail and Celery on, run the generated project's backend tests in Docker Compose (`docker compose run --rm web pytest`; the Django service is `web` in the child's `docker-compose.yml`). Expected: pass.
 
 ### Task 3: Next.js template
 
@@ -187,7 +187,18 @@ Port the Argo CD queue (see Port queues) in order.
 ### Task 6: semantic-release template
 
 - [ ] **Step 1:** Nothing to port (see ledger: #161 ✓, #198 S). Record that in the PR.
-- [ ] **Step 2 (compose-safe):** Replace `post-copy.py`'s provider pruning with conditional names, so only the chosen provider's CI file renders. `check-compose-safe.sh` for each `semantic_release__ci_provider` value, with `--present` for its CI file and `--absent` for the other three → OK. Commit.
+- [ ] **Step 2 (compose-safe):** Replace `post-copy.py`'s provider pruning with conditional names, so only the chosen provider's CI file renders. `check-compose-safe.sh` for each cell below → OK. Each cell uses a valid `semantic_release__git_host` (the validator rejects mismatched pairs), with `semantic_release__instance_url=https://git.example.com` for Gitea and Forgejo:
+
+  | git_host | ci_provider | `--present` | `--absent` |
+  |---|---|---|---|
+  | github | github_actions | `.github/workflows/semantic-release.yml` | `.gitlab-ci.yml`, `.gitea`, `.forgejo` |
+  | gitlab | gitlab_ci | `.gitlab-ci.yml` | `.github`, `.gitea`, `.forgejo` |
+  | gitea | gitea_actions | `.gitea/workflows/semantic-release.yml` | `.github`, `.gitlab-ci.yml`, `.forgejo` |
+  | forgejo | forgejo_actions | `.forgejo/workflows/semantic-release.yml` | `.github`, `.gitlab-ci.yml`, `.gitea` |
+  | codeberg | forgejo_actions | `.forgejo/workflows/semantic-release.yml` | `.github`, `.gitlab-ci.yml`, `.gitea` |
+  | codeberg | docs_only | – | all four CI paths |
+
+  Commit.
 
 ### Task 7: DevX template (new repo `getscaf/devx-template`)
 
