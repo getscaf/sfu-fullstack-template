@@ -4,14 +4,20 @@ Usage: rewrite_patch_paths.py OLD_PREFIX=NEW_PREFIX [...] < patch > patch
 
 Prefixes are repo-relative, for example template/frontend/=template/.
 Only per-file header lines are rewritten: the lines from `diff --git` up to
-the first `@@` hunk header (`---`, `+++`, rename and copy lines).
-Exits 3 on a `diff --git` header whose paths it cannot parse, so a caller
-never applies a patch to the wrong file.
+the first `@@` hunk header (`---`, `+++`, rename and copy lines). Every one of
+them goes through the same decode, remap and encode steps, using git's path
+quoting (C-style escapes, octal bytes). Exits 3 on a header it cannot parse,
+so a caller never applies a patch to the wrong file.
 """
 import re
 import sys
 
 maps = [arg.split("=", 1) for arg in sys.argv[1:]]
+ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+
+
+class Unparsed(Exception):
+    pass
 
 
 def rewrite(path: str) -> str:
@@ -21,55 +27,93 @@ def rewrite(path: str) -> str:
     return path
 
 
-def quote(path: str) -> str:
-    """Quote a path the way git does when it has special characters."""
-    if re.search(r'["\\\t\n]|[^\x20-\x7e]', path):
-        esc = path.replace("\\", "\\\\").replace('"', '\\"').replace("\t", "\\t").replace("\n", "\\n")
-        return f'"{esc}"'
-    return path
+def decode(token: str) -> str:
+    """Decode one git path token, quoted or not."""
+    if not token.startswith('"'):
+        return token
+    if len(token) < 2 or not token.endswith('"'):
+        raise Unparsed(token)
+    out, body, i = bytearray(), token[1:-1], 0
+    while i < len(body):
+        c = body[i]
+        if c != "\\":
+            out += c.encode("utf-8")
+            i += 1
+        elif re.match(r"[0-7]{3}", body[i + 1:i + 4]):
+            out.append(int(body[i + 1:i + 4], 8))
+            i += 4
+        elif body[i + 1:i + 2] in ESCAPES:
+            out.append(ESCAPES[body[i + 1]])
+            i += 2
+        else:
+            raise Unparsed(token)
+    return out.decode("utf-8")
 
 
-def unquote(token: str) -> str:
-    return bytes(token[1:-1], "utf-8").decode("unicode_escape").encode("latin-1").decode("utf-8")
+def encode(path: str) -> str:
+    """Encode a path the way git does: quote when it has special bytes."""
+    raw = path.encode("utf-8")
+    if not any(b < 0x20 or b >= 0x7F or b in (34, 92) for b in raw):
+        return path
+    rev = {v: k for k, v in ESCAPES.items()}
+    out = "".join(
+        "\\" + rev[b] if b in rev else chr(b) if 0x20 <= b < 0x7F else f"\\{b:03o}"
+        for b in raw
+    )
+    return f'"{out}"'
 
 
-def git_header_paths(rest: str):
-    """Return (a_path, b_path) from the text after `diff --git `, or None."""
-    quoted = re.fullmatch(r'("(?:[^"\\]|\\.)*"|a/\S+) ("(?:[^"\\]|\\.)*"|b/\S+)', rest)
-    if quoted and (rest.startswith('"') or '"' in rest):
-        a, b = quoted[1], quoted[2]
-        a = unquote(a) if a.startswith('"') else a
-        b = unquote(b) if b.startswith('"') else b
-        if a.startswith("a/") and b.startswith("b/"):
-            return a[2:], b[2:]
-        return None
-    # Unquoted: paths may contain spaces. Without a rename, both sides are the
-    # same path, so the line is exactly "a/P b/P".
+QUOTED = r'"(?:[^"\\]|\\.)*"'
+
+
+def remap(token: str, prefix: str) -> str:
+    """Decode a path token that starts with prefix (a/, b/ or ''), remap, re-encode."""
+    path = decode(token)
+    if not path.startswith(prefix):
+        raise Unparsed(token)
+    return encode(prefix + rewrite(path[len(prefix):]))
+
+
+def diff_git(rest: str) -> str:
+    m = re.fullmatch(rf"({QUOTED}|a/\S+) ({QUOTED}|b/\S+)", rest)
+    if m:
+        return f"{remap(m[1], 'a/')} {remap(m[2], 'b/')}"
+    # Unquoted paths with spaces: without a rename both sides are the same
+    # path, so the text is exactly "a/P b/P".
     if rest.startswith("a/") and (len(rest) - 5) % 2 == 0:
         n = (len(rest) - 5) // 2
         a, sep, b = rest[2:2 + n], rest[2 + n:5 + n], rest[5 + n:]
         if sep == " b/" and a == b:
-            return a, b
-    simple = re.fullmatch(r"a/(\S+) b/(\S+)", rest)
-    if simple:
-        return simple[1], simple[2]
-    return None
+            return f"{remap('a/' + a, 'a/')} {remap('b/' + b, 'b/')}"
+    raise Unparsed(rest)
 
 
-HEADER = re.compile(r"^(--- a/|\+\+\+ b/|rename from |rename to |copy from |copy to )(.*)$")
+def marker(rest: str, prefix: str) -> str:
+    """Path after `--- ` or `+++ `; git may end a name with spaces in a tab."""
+    tail = ""
+    if rest.endswith("\t"):
+        rest, tail = rest[:-1], "\t"
+    if rest == "/dev/null":
+        return rest + tail
+    return remap(rest, prefix) + tail
+
+
 in_header = False
 for lineno, line in enumerate(sys.stdin, 1):
     body = line.rstrip("\n")
-    if body.startswith("diff --git "):
-        in_header = True
-        paths = git_header_paths(body[len("diff --git "):])
-        if paths is None:
-            sys.stderr.write(f"rewrite_patch_paths: cannot parse header at line {lineno}: {body}\n")
-            sys.exit(3)
-        a, b = (rewrite(p) for p in paths)
-        line = f"diff --git {quote('a/' + a)} {quote('b/' + b)}\n"
-    elif body.startswith("@@"):
-        in_header = False
-    elif in_header and (m := HEADER.match(body)):
-        line = f"{m[1]}{rewrite(m[2])}\n"
+    try:
+        if body.startswith("diff --git "):
+            in_header = True
+            line = f"diff --git {diff_git(body[len('diff --git '):])}\n"
+        elif body.startswith("@@"):
+            in_header = False
+        elif in_header and body.startswith("--- "):
+            line = f"--- {marker(body[4:], 'a/')}\n"
+        elif in_header and body.startswith("+++ "):
+            line = f"+++ {marker(body[4:], 'b/')}\n"
+        elif in_header and (m := re.match(r"(rename from |rename to |copy from |copy to )(.*)$", body)):
+            line = f"{m[1]}{remap(m[2], '')}\n"
+    except Unparsed:
+        sys.stderr.write(f"rewrite_patch_paths: cannot parse header at line {lineno}: {body}\n")
+        sys.exit(3)
     sys.stdout.write(line)
