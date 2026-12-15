@@ -25,4 +25,15 @@ if [ $rc -eq 0 ] && cmp -s $d/full/template/frontend/lit.txt $d/c1/template/lit.
 mkdir -p $d/c2/template; g $d/c2 init -q; echo child > $d/c2/template/collide.txt; g $d/c2 add -A; g $d/c2 commit -qm base
 out=$(bash "$tool" $d/full $sha nextjs $d/c2 template/frontend/collide.txt 2>&1); rc=$?
 if [ $rc -ne 0 ] && grep -q 'already exists' <<<"$out"; then echo "PASS R1-1 collision exits $rc with git's message"; else echo "FAIL R1-1 rc=$rc output:"; sed 's/^/  /' <<<"$out"; fail=1; fi
+
+# Case R2-5: a mode-only change to a path with a space has only a `diff --git`
+# header. The mapped path must change mode; the unmapped twin must not.
+printf '#!/bin/sh\n' > "$d/full/template/frontend/launch script"; g $d/full add -A; g $d/full commit -qm script
+chmod +x "$d/full/template/frontend/launch script"; g $d/full add -A; g $d/full commit -qm mode
+sha=$(git -C $d/full rev-parse HEAD)
+mkdir -p $d/c3/template/frontend; g $d/c3 init -q
+printf '#!/bin/sh\n' > "$d/c3/template/launch script"; printf '#!/bin/sh\n' > "$d/c3/template/frontend/launch script"
+g $d/c3 add -A; g $d/c3 commit -qm base
+bash "$tool" $d/full $sha nextjs $d/c3 "template/frontend/launch script" >/dev/null 2>&1; rc=$?
+if [ $rc -eq 0 ] && [ -x "$d/c3/template/launch script" ] && [ ! -x "$d/c3/template/frontend/launch script" ]; then echo "PASS R2-5 mode-only change hits the mapped path"; else echo "FAIL R2-5 rc=$rc mapped=$([ -x "$d/c3/template/launch script" ] && echo x || echo -) twin=$([ -x "$d/c3/template/frontend/launch script" ] && echo x || echo -)"; fail=1; fi
 exit $fail
