@@ -99,7 +99,9 @@ parent maps them.
 
 - `cluster-secrets.tf` and the #231 hunks that write kubeconfig and Talos
   configs to Secrets Manager, with `copier__disposable_sandbox` for the
-  recovery window.
+  recovery window. This includes the Terraform interface those hunks use:
+  the module's `disposable` variable, the sandbox wiring for it, and a
+  `cluster_secret_arns` output in each environment root.
 - The `TerraformPlanRole` assume-role policy from #160, attached to the OIDC
   role Talos already creates. The ECR push half of `github-iam-role.tf`
   stays in the parent.

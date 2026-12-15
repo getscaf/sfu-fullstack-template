@@ -82,7 +82,7 @@ The Django, Next.js and Argo CD pruning comes from `template-starter` (`prune_fi
 | #223 python pins (`196ff38`) | P (after #198) | – | – | – | – |
 | #225 Docker check (`cefb881`) | P (`tasks.py`; standalone only, Compose skips it) | S (Docker optional) | – | – | – |
 | #226 docs: docker running (`e32a4c8`) | S (full stack `.github/README.md`) | S | S | S | S |
-| #231 resumable teardown (`a124761`) | – | – | ? only `template/Taskfile.yml` hunks that touch Argo CD | P `modules/base/cluster-secrets.tf`, `copier__disposable_sandbox`, and the `talos.yaml`/`k3s.yaml`/Taskfile hunks that write cluster secrets; teardown script, S3, ECR → X | – |
+| #231 resumable teardown (`a124761`) | – | – | ? only `template/Taskfile.yml` hunks that touch Argo CD | P `modules/base/cluster-secrets.tf`, the `disposable` variable in `modules/base/variables.tf`, `sandbox/cluster.tf` (`teardown_disposable` local and `disposable` argument), `sandbox/teardown-policy.json`, the `cluster_secret_arns` root outputs in `prod`→`production`, `staging`, `sandbox` (plus `teardown_disposable` in sandbox), `copier__disposable_sandbox`, and the `talos.yaml`/`k3s.yaml`/Taskfile hunks that read `cluster_secret_arns` and write cluster secrets; teardown script, S3, ECR → X | – |
 | #239 browser e2e (`431fa13`) | P `config/urls.py`, `cms/e2e_fixtures.py`, `scaf_e2e_seed`/`scaf_e2e_cleanup`, test (with Wagtail) | P `lib/apolloClient.ts` | – | – | – (X) |
 
 Follow-ups (not in this plan): nightly pin-update workflow per child; back-port Talos's unique Terraform state bucket name to the full stack; Bitbucket support in children.
@@ -154,7 +154,7 @@ Order: #167, #198, #200, #221, #239.
 - [ ] **Step 1:** Add `scripts/test-template-render.sh` (Argo CD's pattern): render each cell to a temp dir, fail on leftover `{{ copier__`, run `terraform fmt -check -recursive` and `terraform -chdir=<env> init -backend=false && terraform validate` for `production`, `staging`, `sandbox`, `bootstrap`, `github`, and run `check-compose-safe.sh`. Add a CI workflow that runs it. Run → PASS on the untouched branch. Commit `test: add template render checks`.
 - [ ] **Step 2:** Port #161, #162, #203 oldest first. Run render checks after each. Commit each.
 - [ ] **Step 3 (k3s):** Add a cell `operating_system=k3s` that asserts `bootstrap-cluster/k3s.yaml` exists and `talos.yaml` does not. Run → FAIL. Bring `copier__operating_system`, `bootstrap-cluster/k3s.yaml` and the full stack's `{% if copier__operating_system %}` branches in `terraform/` and `bootstrap-cluster/` from `$F` at `9b2f143`, adapted to the child's `production` naming. Run → PASS. Commit `feat: support k3s clusters`.
-- [ ] **Step 4:** Port #212, then the Talos parts of #160 and #231 named in the ledger. Each Terraform env must `validate`. Commit each.
+- [ ] **Step 4:** Port #212, then the Talos parts of #160 and #231 named in the ledger. Each Terraform env must `validate`. For #231, the render check also asserts that `production`, `staging` and `sandbox` each declare `output "cluster_secret_arns"`, because the bootstrap tasks run `tofu output -json cluster_secret_arns` from the environment root; adjust `module.cluster` to the child's module name if it differs. Commit each.
 
 ### Task 5: Argo CD template
 
