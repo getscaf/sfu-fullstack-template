@@ -32,17 +32,19 @@
 
 ## Baseline: compose-safety today (2026-12-15)
 
-`check-compose-safe.sh <child> copier__project_name_raw="Demo App"`:
+`check-compose-safe.sh <child> copier__project_name_raw="Demo App" [answers] [--present P]... [--absent P]...`. Each child's `--present`/`--absent` lists come from the files its own task deletes for that answer set (its `tasks.py` or `post-copy.py`); the checker does not guess them.
 
-| Child | Result |
-|---|---|
-| Django | FAIL: `__PYTHON_FULL_VERSION__`, `__PYTHON_NIX_ATTR__`, `__PYTHON_VERSION__` left; `Makefile`, `justfile` emitted with `task_runner=task` |
-| Next.js | FAIL: `__NODE_LTS_VERSION__` left; `Makefile`, `justfile` emitted |
-| Argo CD | OK with defaults; FAIL with `task_runner=make`, `enable_semantic_release=false` (pruned files emitted) |
-| Talos | OK (only `tasks.py` emitted) |
-| semantic-release | OK (only `.scaf/post-copy.py` emitted) |
+| Child | Cell | Result |
+|---|---|---|
+| Django | defaults (`task_runner=task`, `ci_provider=github`) | FAIL: `__PYTHON_FULL_VERSION__`, `__PYTHON_NIX_ATTR__`, `__PYTHON_VERSION__` left; `Makefile`, `justfile`, `.gitlab-ci.yml` emitted |
+| Next.js | defaults | FAIL: `__NODE_LTS_VERSION__` left; `Makefile`, `justfile`, `.gitlab-ci.yml` emitted |
+| Next.js | `enable_semantic_release=false` | FAIL: `.releaserc.json` emitted. `package.json` is correctly kept: it is the app's own |
+| Argo CD | defaults | OK |
+| Argo CD | `task_runner=make`, `enable_semantic_release=false` | FAIL: `Taskfile.yml`, `package.json`, `.releaserc.json` emitted. Also no `Makefile`: the child only ships `Taskfile.yml`, so `make` and `just` are broken in standalone use too (existing child bug; fix in Task 5) |
+| Talos | defaults | OK (only `tasks.py` emitted) |
+| semantic-release | defaults (`ci_provider=github_actions`) | FAIL: `.gitlab-ci.yml`, `.gitea/`, `.forgejo/` emitted; its task deletes the providers not chosen |
 
-The file pruning comes from `template-starter` (`prune_files`), so it is fixed there first and the fix is copied into each child.
+The Django, Next.js and Argo CD pruning comes from `template-starter` (`prune_files`), so it is fixed there first and the fix is copied into each child. semantic-release has its own pruning (Task 6).
 
 ---
 
@@ -120,7 +122,7 @@ Port in this order, one commit each, with `$TOOLS/port-commit.sh $F <sha> django
 - [ ] **Step 2 (#198, D1):** Add a render test asserting the generated project has `.python-version` and `backend/requirements/base.txt`, and `check-compose-safe.sh` reports no `__PYTHON_` placeholder. Run → FAIL. Port; remove `scripts/update-python-version.sh` and its `_tasks` entry. Run → PASS. Commit.
 - [ ] **Step 3 (#200):** Add render cells `use_wagtail ∈ {false,true}` × `create_nextjs_frontend ∈ {false,true}`. Each must render, pass `python -m compileall backend`, and with Wagtail on, contain `backend/<slug>/cms/models.py`. Run → FAIL. Port; add both questions; carry k8s configmap env vars into `docker-compose.yml`/`env.example`. Run → PASS. Commit.
 - [ ] **Step 4:** Port the rest of the Django column, oldest first. Run render tests after each one, then commit.
-- [ ] **Step 5 (compose-safe):** Apply Task 1's conditional-name pattern in place of `tasks.py`'s `remove(...)` calls. Run `check-compose-safe.sh` for every render cell → OK (only `tasks.py` noted). Commit `fix: make template safe to render without tasks`.
+- [ ] **Step 5 (compose-safe):** Apply Task 1's conditional-name pattern in place of `tasks.py`'s `remove(...)` calls. Run `check-compose-safe.sh` for every render cell, with `--present`/`--absent` for the files the old `remove(...)` calls handled → OK (only `tasks.py` noted). Commit `fix: make template safe to render without tasks`.
 - [ ] **Step 6:** Render with Wagtail and Celery on, run the generated project's backend tests in Docker Compose (`docker compose run --rm django pytest`). Expected: pass.
 
 ### Task 3: Next.js template
@@ -135,7 +137,7 @@ Order: #167, #198, #200, #221, #239.
 - [ ] **Step 1 (#198, D1):** Add a render cell assertion: no `__NODE_LTS_VERSION__` anywhere in output, and `.node-version` exists and matches the Dockerfile's Node major. Run → FAIL. Port; remove `scripts/update-node-version.sh` and its `_tasks` entry. Run → PASS. Commit.
 - [ ] **Step 2 (#200):** Add render cells with `use_wagtail=true`: `npm ci && npm run build && npm test` pass in the output. Run → FAIL. Port (paths rewritten from `frontend/`). Run → PASS. Commit.
 - [ ] **Step 3:** Port #167, #221, #239 oldest first, with render tests after each. Commit each.
-- [ ] **Step 4 (compose-safe):** As Task 2 Step 5. `check-compose-safe.sh` → OK for every cell. Commit.
+- [ ] **Step 4 (compose-safe):** As Task 2 Step 5. `package.json` stays in every cell (it is the app's own); `--absent .releaserc.json` when release is off. `check-compose-safe.sh` → OK for every cell. Commit.
 
 ### Task 4: Talos template
 
@@ -157,12 +159,12 @@ Order: #162 (if applicable), #202, #212, #231 (if applicable).
 
 - [ ] **Step 1:** Port each, resolve rejects by hand (traefik and `bootstrap/argocd.yaml` reject for #212 because of the child's layout), run `bash scripts/test-template-render.sh`, commit each.
 - [ ] **Step 2:** `grep -rn bitnami-labs template/` → no output.
-- [ ] **Step 3 (compose-safe):** Apply Task 1's pattern. `check-compose-safe.sh ... copier__task_runner=make copier__enable_semantic_release=false` → OK. Commit.
+- [ ] **Step 3 (compose-safe):** Apply Task 1's pattern. Add the missing `Makefile` and `justfile` (or drop `make` and `just` from the choices; ask the user which). `check-compose-safe.sh ... copier__task_runner=make copier__enable_semantic_release=false --present Makefile --absent Taskfile.yml --absent package.json --absent .releaserc.json` → OK. Commit.
 
 ### Task 6: semantic-release template
 
 - [ ] **Step 1:** Compare `template/.github/workflows/semantic-release.yaml.jinja` with the full stack's. Port `node-version-file: '.node-version'` only if the child pins Node in that workflow. Otherwise record "nothing to port" in the PR.
-- [ ] **Step 2 (compose-safe):** If `post-copy.py` prunes files, apply Task 1's pattern. `check-compose-safe.sh` for every render cell → OK. Commit.
+- [ ] **Step 2 (compose-safe):** Replace `post-copy.py`'s provider pruning with conditional names, so only the chosen provider's CI file renders. `check-compose-safe.sh` for each `semantic_release__ci_provider` value, with `--present` for its CI file and `--absent` for the other three → OK. Commit.
 
 ### Task 7: DevX template (new repo `getscaf/devx-template`)
 
