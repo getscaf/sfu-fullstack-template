@@ -27,7 +27,9 @@ esac
 
 patch=$(mktemp)
 trap 'rm -f "$patch"' EXIT
-git -C "$full" format-patch -1 --stdout "$sha" -- "${pathspec[@]}" |
+# ${sha}^! limits the patch to that one commit; `-1 SHA -- PATH` would pick the
+# newest ancestor that touched PATH. The port queues contain no merge commits.
+git -C "$full" format-patch --stdout "${sha}^!" -- "${pathspec[@]}" |
   python3 -I "$here/rewrite_patch_paths.py" "${maps[@]}" >"$patch"
 
 if [ ! -s "$patch" ] || ! grep -q '^diff --git' "$patch"; then

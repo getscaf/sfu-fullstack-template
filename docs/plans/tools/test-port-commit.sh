@@ -36,4 +36,23 @@ printf '#!/bin/sh\n' > "$d/c3/template/launch script"; printf '#!/bin/sh\n' > "$
 g $d/c3 add -A; g $d/c3 commit -qm base
 bash "$tool" $d/full $sha nextjs $d/c3 "template/frontend/launch script" >/dev/null 2>&1; rc=$?
 if [ $rc -eq 0 ] && [ -x "$d/c3/template/launch script" ] && [ ! -x "$d/c3/template/frontend/launch script" ]; then echo "PASS R2-5 mode-only change hits the mapped path"; else echo "FAIL R2-5 rc=$rc mapped=$([ -x "$d/c3/template/launch script" ] && echo x || echo -) twin=$([ -x "$d/c3/template/frontend/launch script" ] && echo x || echo -)"; fail=1; fi
+
+# Case R3-1: a pathspec the requested commit does not touch must port nothing,
+# even when an ancestor commit touched that path.
+echo other > $d/full/other.txt; g $d/full add -A; g $d/full commit -qm unrelated
+sha=$(git -C $d/full rev-parse HEAD)
+mkdir -p $d/c4/template; g $d/c4 init -q; echo base > $d/c4/template/keep.txt; g $d/c4 add -A; g $d/c4 commit -qm base
+out=$(bash "$tool" $d/full $sha nextjs $d/c4 template/frontend/lit.txt 2>&1); rc=$?
+if [ $rc -eq 0 ] && grep -q 'nothing to port' <<<"$out" && [ -z "$(git -C $d/c4 status --porcelain)" ]; then echo "PASS R3-1 untouched path ports nothing"; else echo "FAIL R3-1 rc=$rc status: $(git -C $d/c4 status --porcelain | tr '\n' ' ')"; fail=1; fi
+
+# Case R3-2: a quoted (non-ASCII) path must be rewritten in every header, so
+# the content change lands on the mapped file, not its unmapped twin.
+printf 'one\n' > "$d/full/template/frontend/café.txt"; g $d/full add -A; g $d/full commit -qm cafe
+printf 'two\n' > "$d/full/template/frontend/café.txt"; g $d/full commit -qam cafe2
+sha=$(git -C $d/full rev-parse HEAD)
+mkdir -p $d/c5/template/frontend; g $d/c5 init -q
+printf 'one\n' > "$d/c5/template/café.txt"; printf 'one\n' > "$d/c5/template/frontend/café.txt"
+g $d/c5 add -A; g $d/c5 commit -qm base
+bash "$tool" $d/full $sha nextjs $d/c5 "template/frontend/café.txt" >/dev/null 2>&1; rc=$?
+if [ $rc -eq 0 ] && [ "$(cat "$d/c5/template/café.txt")" = two ] && [ "$(cat "$d/c5/template/frontend/café.txt")" = one ]; then echo "PASS R3-2 quoted path rewritten in all headers"; else echo "FAIL R3-2 rc=$rc mapped=$(cat "$d/c5/template/café.txt") twin=$(cat "$d/c5/template/frontend/café.txt")"; fail=1; fi
 exit $fail
