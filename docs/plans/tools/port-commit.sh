@@ -3,6 +3,8 @@
 # Usage: port-commit.sh FULLSTACK_REPO SHA CHILD_KIND CHILD_REPO [PATHSPEC...]
 # CHILD_KIND: django | nextjs | argocd | talos | semrel
 # Leaves *.rej files for hunks that do not apply. Does not commit.
+# Exit 0: applied cleanly or nothing to port. Exit 1: incomplete; read git's
+# messages and any listed .rej files. Exit 2: usage error.
 set -euo pipefail
 
 full=$1 sha=$2 kind=$3 child=$4
@@ -33,7 +35,15 @@ if git apply --check "$patch" 2>/dev/null; then
   git apply "$patch"
   echo "applied cleanly"
 else
-  git apply --reject --whitespace=nowarn "$patch" 2>/dev/null || true
-  echo "partial: resolve these by hand, then delete them:" >&2
-  find . -name '*.rej' -not -path './.git/*' | sed 's/^/  /' >&2
+  # Keep git's diagnostics: some failures (for example "already exists in
+  # working directory") apply nothing and leave no .rej file.
+  git apply --reject --whitespace=nowarn "$patch" >&2 || true
+  rejects=$(find . -name '*.rej' -not -path './.git/*')
+  if [ -n "$rejects" ]; then
+    echo "incomplete: resolve these by hand, then delete them:" >&2
+    sed 's/^/  /' <<<"$rejects" >&2
+  else
+    echo "incomplete: git could not apply part of the patch and left no .rej file; see the messages above" >&2
+  fi
+  exit 1
 fi
