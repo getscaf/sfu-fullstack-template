@@ -36,7 +36,7 @@ uv run --quiet --no-project --python 3.12 --with 'copier==8.1.0' --with 'pyyaml-
 
 cd "$out/p"
 status=0
-report() { echo "FAIL $1:"; sed 's/^/  /' | head -20; status=1; }
+report() { echo "FAIL $1:"; sed -n '1,20s/^/  /p'; status=1; }
 
 # Placeholders a task was meant to fill in.
 hits=$(grep -rnoE '__[A-Z][A-Z0-9_]{2,}__' . --exclude-dir=.git --exclude-dir=node_modules \
