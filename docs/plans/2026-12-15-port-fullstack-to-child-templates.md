@@ -33,7 +33,7 @@
 
 ## Baseline: compose-safety today (2026-12-15)
 
-`check-compose-safe.sh <child> copier__project_name_raw="Demo App" [answers] [--present P]... [--absent P]...`. Each child's `--present`/`--absent` lists come from the files its own task deletes for that answer set (its `tasks.py` or `post-copy.py`); the checker does not guess them.
+`check-compose-safe.sh <child> copier__project_name_raw="Demo App" [answers] [--present P]... [--absent P]...`. Each child's `--present`/`--absent` lists come from the files its own task deletes for that answer set (its `tasks.py` or `post-copy.py`); the checker does not guess them. The checker renders the child's current checkout, uncommitted changes included, so these results come from clean checkouts of each child's `origin/main`.
 
 | Child | Cell | Result |
 |---|---|---|

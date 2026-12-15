@@ -8,6 +8,9 @@
 # variables. Which optional files a render cell must or must not emit is
 # child-specific, so the caller states it with --absent and --present (one
 # render cell per call). Exit 0 when compose-safe, 1 otherwise.
+#
+# Copier renders the current checkout of CHILD_REPO, including uncommitted
+# changes. Record baselines from a clean checkout.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
