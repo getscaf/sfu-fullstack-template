@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Regression checks for port-commit.sh: a failed apply exits nonzero, and path
+# rewriting leaves hunk content unchanged. Usage: test-port-commit.sh
+set -uo pipefail
+tool=$(cd "$(dirname "$0")" && pwd)/port-commit.sh
+d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+g() { git -C "$1" -c user.email=t@t -c user.name=t "${@:2}"; }
+fail=0
+
+# Full stack repo: one commit adds a frontend file whose content looks like a patch path,
+# and a file that will collide in the child.
+mkdir -p $d/full/template/frontend; g $d/full init -q
+echo base > $d/full/template/frontend/keep.txt; g $d/full add -A; g $d/full commit -qm base
+printf 'a/template/frontend/input\n--- a/template/frontend/x\n' > $d/full/template/frontend/lit.txt
+echo upstream > $d/full/template/frontend/collide.txt
+g $d/full add -A; g $d/full commit -qm add
+sha=$(git -C $d/full rev-parse HEAD)
+
+# Case R1-8: payload must stay byte-identical, path must be rewritten.
+mkdir -p $d/c1/template; g $d/c1 init -q; echo base > $d/c1/template/keep.txt; g $d/c1 add -A; g $d/c1 commit -qm base
+bash "$tool" $d/full $sha nextjs $d/c1 template/frontend/lit.txt >/dev/null 2>&1; rc=$?
+if [ $rc -eq 0 ] && cmp -s $d/full/template/frontend/lit.txt $d/c1/template/lit.txt; then echo "PASS R1-8 payload preserved"; else echo "FAIL R1-8 rc=$rc content:"; cat $d/c1/template/lit.txt 2>&1 | sed 's/^/  /'; fail=1; fi
+
+# Case R1-1: an added file that already exists in the child must not exit 0.
+mkdir -p $d/c2/template; g $d/c2 init -q; echo child > $d/c2/template/collide.txt; g $d/c2 add -A; g $d/c2 commit -qm base
+out=$(bash "$tool" $d/full $sha nextjs $d/c2 template/frontend/collide.txt 2>&1); rc=$?
+if [ $rc -ne 0 ] && grep -q 'already exists' <<<"$out"; then echo "PASS R1-1 collision exits $rc with git's message"; else echo "FAIL R1-1 rc=$rc output:"; sed 's/^/  /' <<<"$out"; fail=1; fi
+exit $fail

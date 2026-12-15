@@ -11,19 +11,24 @@ full=$1 sha=$2 kind=$3 child=$4
 shift 4
 pathspec=("${@:-template}")
 
+here=$(cd "$(dirname "$0")" && pwd)
+
+# OLD_PREFIX=NEW_PREFIX path maps, applied to patch headers only.
 case $kind in
-  django) rewrite='' ;;
-  nextjs) rewrite='s#(a|b)/template/frontend/#\1/template/#g' ;;
-  argocd) rewrite='s#(a|b)/template/argocd/#\1/template/k8s/argocd/#g; s#(a|b)/template/bootstrap-cluster/argocd\.yaml#\1/template/k8s/argocd/bootstrap/argocd.yaml#g' ;;
-  talos)  rewrite='s#(a|b)/template/terraform/prod/#\1/template/terraform/production/#g; s#(a|b)/template/bootstrap-cluster/prod/#\1/template/bootstrap-cluster/production/#g' ;;
-  semrel) rewrite='' ;;
+  django) maps=() ;;
+  nextjs) maps=(template/frontend/=template/) ;;
+  argocd) maps=(template/argocd/=template/k8s/argocd/
+                template/bootstrap-cluster/argocd.yaml=template/k8s/argocd/bootstrap/argocd.yaml) ;;
+  talos)  maps=(template/terraform/prod/=template/terraform/production/
+                template/bootstrap-cluster/prod/=template/bootstrap-cluster/production/) ;;
+  semrel) maps=() ;;
   *) echo "unknown child kind: $kind" >&2; exit 2 ;;
 esac
 
 patch=$(mktemp)
 trap 'rm -f "$patch"' EXIT
 git -C "$full" format-patch -1 --stdout "$sha" -- "${pathspec[@]}" |
-  if [ -n "$rewrite" ]; then sed -E "$rewrite"; else cat; fi >"$patch"
+  python3 -I "$here/rewrite_patch_paths.py" "${maps[@]}" >"$patch"
 
 if [ ! -s "$patch" ] || ! grep -q '^diff --git' "$patch"; then
   echo "nothing to port for $sha in ${pathspec[*]}" >&2
