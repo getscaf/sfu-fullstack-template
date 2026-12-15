@@ -74,7 +74,7 @@ The Django, Next.js and Argo CD pruning comes from `template-starter` (`prune_fi
 | #200 Wagtail (`628895e`) | P backend half + questions | P frontend half + question | S | X (CloudFront/S3) | – |
 | #202 Sealed Secrets URL (`b06e479`) | – | – | P | – | – |
 | #203 immutable OIDC subjects (`4725db4`) | – | – | – | P `terraform/github/oidc.tf`, `terraform/README.md` | – |
-| #212 helm charts (`665b231`) | – | – | P `argocd/`, `bootstrap-cluster/argocd.yaml` | P `bootstrap-cluster/` (incl. `k3s.yaml` after Task 4 step 3), `terraform/*/outputs.tf`, `variables.tf` | – |
+| #212 helm charts (`665b231`) | – | – | P `argocd/`, `bootstrap-cluster/argocd.yaml` | P cluster hunks only: `bootstrap-cluster/Taskfile.yml` (Kubernetes version, Talos installer), `talos.yaml`, `k3s.yaml` (after Task 4 step 3), `patches/`, `terraform/*/outputs.tf`, `variables.tf`. Not `bootstrap-cluster/argocd.yaml` or the `ARGOCD_VERSION` line in `.env`: Talos has no Argo CD bootstrap, and Argo CD owns them | – |
 | #215 e2e on Tilt (`858fc48`) | – | – | – | – | – (X) |
 | #216, #240 nightly PR automation | S (full stack repo) | S | S | S | S |
 | #221 frontend runtime pins (`dd7606b`) | – | P (after #198) | – | ? flake node bump if Talos flake has node | – |
@@ -154,7 +154,7 @@ Order: #167, #198, #200, #221, #239.
 - [ ] **Step 1:** Add `scripts/test-template-render.sh` (Argo CD's pattern): render each cell to a temp dir, fail on leftover `{{ copier__`, run `terraform fmt -check -recursive` and `terraform -chdir=<env> init -backend=false && terraform validate` for `production`, `staging`, `sandbox`, `bootstrap`, `github`, and run `check-compose-safe.sh`. Add a CI workflow that runs it. Run → PASS on the untouched branch. Commit `test: add template render checks`.
 - [ ] **Step 2:** Port #161, #162, #203 oldest first. Run render checks after each. Commit each.
 - [ ] **Step 3 (k3s):** Add a cell `operating_system=k3s` that asserts `bootstrap-cluster/k3s.yaml` exists and `talos.yaml` does not. Run → FAIL. Bring `copier__operating_system`, `bootstrap-cluster/k3s.yaml` and the full stack's `{% if copier__operating_system %}` branches in `terraform/` and `bootstrap-cluster/` from `$F` at `9b2f143`, adapted to the child's `production` naming. Run → PASS. Commit `feat: support k3s clusters`.
-- [ ] **Step 4:** Port #212, then the Talos parts of #160 and #231 named in the ledger. Each Terraform env must `validate`. For #231, the render check also asserts that `production`, `staging` and `sandbox` each declare `output "cluster_secret_arns"`, because the bootstrap tasks run `tofu output -json cluster_secret_arns` from the environment root; adjust `module.cluster` to the child's module name if it differs. Commit each.
+- [ ] **Step 4:** Port #212 with an explicit pathspec that leaves out `template/bootstrap-cluster/argocd.yaml`; drop the `ARGOCD_VERSION` hunk of `.env` by hand. After the port, `grep -rni argocd template/bootstrap-cluster` → no new matches. Then the Talos parts of #160 and #231 named in the ledger. Each Terraform env must `validate`. For #231, the render check also asserts that `production`, `staging` and `sandbox` each declare `output "cluster_secret_arns"`, because the bootstrap tasks run `tofu output -json cluster_secret_arns` from the environment root; adjust `module.cluster` to the child's module name if it differs. Commit each.
 
 ### Task 5: Argo CD template
 
