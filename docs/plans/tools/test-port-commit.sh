@@ -55,4 +55,12 @@ printf 'one\n' > "$d/c5/template/café.txt"; printf 'one\n' > "$d/c5/template/fr
 g $d/c5 add -A; g $d/c5 commit -qm base
 bash "$tool" $d/full $sha nextjs $d/c5 "template/frontend/café.txt" >/dev/null 2>&1; rc=$?
 if [ $rc -eq 0 ] && [ "$(cat "$d/c5/template/café.txt")" = two ] && [ "$(cat "$d/c5/template/frontend/café.txt")" = one ]; then echo "PASS R3-2 quoted path rewritten in all headers"; else echo "FAIL R3-2 rc=$rc mapped=$(cat "$d/c5/template/café.txt") twin=$(cat "$d/c5/template/frontend/café.txt")"; fail=1; fi
+
+# Case R4-5: a pure rename between paths with spaces lands on the mapped paths.
+printf 'same\n' > "$d/full/template/frontend/old name.txt"; g $d/full add -A; g $d/full commit -qm old
+g $d/full mv "template/frontend/old name.txt" "template/frontend/new name.txt"; g $d/full commit -qm rename
+sha=$(git -C $d/full rev-parse HEAD)
+mkdir -p $d/c6/template; g $d/c6 init -q; printf 'same\n' > "$d/c6/template/old name.txt"; g $d/c6 add -A; g $d/c6 commit -qm base
+bash "$tool" $d/full $sha nextjs $d/c6 template/frontend >/dev/null 2>&1; rc=$?
+if [ $rc -eq 0 ] && [ -f "$d/c6/template/new name.txt" ] && [ ! -e "$d/c6/template/old name.txt" ]; then echo "PASS R4-5 rename with spaces lands on mapped paths"; else echo "FAIL R4-5 rc=$rc files: $(ls "$d/c6/template" | tr '\n' ' ')"; fail=1; fi
 exit $fail

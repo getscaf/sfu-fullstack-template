@@ -98,22 +98,58 @@ def marker(rest: str, prefix: str) -> str:
     return remap(rest, prefix) + tail
 
 
+def fail(lineno: int, body: str) -> None:
+    sys.stderr.write(f"rewrite_patch_paths: cannot parse header at line {lineno}: {body}\n")
+    sys.exit(3)
+
+
+# An unquoted `diff --git` line for a rename or copy between paths with spaces
+# cannot be split. Hold it until the unambiguous `rename/copy from/to` lines
+# arrive, then rebuild it from them.
 in_header = False
+pending = None  # (lineno, body, buffered output lines, {"from": path, "to": path})
+REN = re.compile(r"(rename from |rename to |copy from |copy to )(.*)$")
+
+
+def flush_pending() -> None:
+    global pending
+    lineno, body, buf, ends = pending
+    if "from" not in ends or "to" not in ends:
+        fail(lineno, body)
+    sys.stdout.write(f"diff --git {encode('a/' + ends['from'])} {encode('b/' + ends['to'])}\n")
+    sys.stdout.writelines(buf)
+    pending = None
+
+
 for lineno, line in enumerate(sys.stdin, 1):
     body = line.rstrip("\n")
     try:
+        if pending and (body.startswith("diff --git ") or body.startswith("@@")):
+            flush_pending()
         if body.startswith("diff --git "):
             in_header = True
-            line = f"diff --git {diff_git(body[len('diff --git '):])}\n"
+            try:
+                line = f"diff --git {diff_git(body[len('diff --git '):])}\n"
+            except Unparsed:
+                pending = (lineno, body, [], {})
+                continue
         elif body.startswith("@@"):
             in_header = False
         elif in_header and body.startswith("--- "):
             line = f"--- {marker(body[4:], 'a/')}\n"
         elif in_header and body.startswith("+++ "):
             line = f"+++ {marker(body[4:], 'b/')}\n"
-        elif in_header and (m := re.match(r"(rename from |rename to |copy from |copy to )(.*)$", body)):
-            line = f"{m[1]}{remap(m[2], '')}\n"
+        elif in_header and (m := REN.match(body)):
+            path = decode(m[2])
+            new = rewrite(path)
+            line = f"{m[1]}{encode(new)}\n"
+            if pending:
+                pending[3]["from" if "from" in m[1] else "to"] = new
     except Unparsed:
-        sys.stderr.write(f"rewrite_patch_paths: cannot parse header at line {lineno}: {body}\n")
-        sys.exit(3)
-    sys.stdout.write(line)
+        fail(lineno, body)
+    if pending:
+        pending[2].append(line)
+    else:
+        sys.stdout.write(line)
+if pending:
+    flush_pending()
