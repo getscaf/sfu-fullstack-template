@@ -49,8 +49,9 @@ hits=$(grep -rnE '\{\{-? *copier__|\{%-? *(if|for) [^%]*copier__' . --exclude-di
 
 # Caller's expectations for this render cell.
 hits=""
-for p in "${absent[@]}"; do [ ! -e "$p" ] || hits+="$p exists, expected absent"$'\n'; done
-for p in "${present[@]}"; do [ -e "$p" ] || hits+="$p missing, expected present"$'\n'; done
+# -L too: -e follows symlinks, so a dangling emitted link would look absent.
+for p in "${absent[@]}"; do { [ -e "$p" ] || [ -L "$p" ]; } && hits+="$p exists, expected absent"$'\n'; done
+for p in "${present[@]}"; do [ -e "$p" ] || [ -L "$p" ] || hits+="$p missing, expected present"$'\n'; done
 [ -z "$hits" ] || report "render cell expectations" <<<"${hits%$'\n'}"
 
 # Task scripts that would be emitted into a composed project.
