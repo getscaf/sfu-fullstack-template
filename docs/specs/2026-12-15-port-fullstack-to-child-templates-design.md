@@ -118,7 +118,13 @@ Owns the shared developer toolchain, with toggles for Python, Node and
 Kubernetes tools:
 
 - `flake.nix`, `.envrc.example`, `.pre-commit-config.yaml`, `.yamllint`,
-  `.yamlfmt`, `.vscode/`, `AGENTS.md`, `.agents/`.
+  `.yamlfmt`, with generic contents only. `.envrc.example` loads the nix
+  shell, `.envrc.local` and an optional `.envrc.project`; it sets no app
+  settings.
+- Not `AGENTS.md`, `.agents/` or `.vscode/launch.json`: at `9b2f143` they
+  hold only e2e instructions, the e2e visual-evidence skill, and a
+  Django-in-Kubernetes debugger, so they stay with the parent (Django keeps
+  its own `launch.json`).
 - Local cluster setup: prerequisite checks and kind cluster create/switch
   (today's `make setup`), shipped as its own include file (for example
   `mk/devx.mk`), not as the root `Makefile`.
@@ -134,6 +140,9 @@ The parent uses `prefer: devx` for paths that Django or Next.js also emit.
   bucket and user, ECR push policy, teardown script and deploy/teardown
   Taskfile tasks.
 - Image build and deploy CI (`main.yaml` build and manifest-update jobs).
+- `AGENTS.md`, `.agents/`, `.vscode/launch.json`, and `.envrc.project`
+  with the app's settings and 1Password references (S3, SES, Postgres,
+  Django, Mailgun) that today sit in `.envrc.example`.
 - `e2e/`, root `README.md`, root `Makefile` and `Taskfile.yml` that include
   the children's files, `docs/` index and `mkdocs.yml`.
 - `copier.yml` (all user questions), `scaf.yaml`, one repo bootstrap task.
