@@ -4,7 +4,7 @@
 
 **Goal:** Each child template contains every full stack change (through 1.20.0, `9b2f143`) that belongs to it, renders safely under Scaf Compose, and keeps its own improvements. A new DevX child exists, and the full stack is ready to become the Compose parent.
 
-**Architecture:** Port one upstream PR at a time, oldest first, with `docs/plans/tools/port-commit.sh` (path-rewriting `format-patch` + `git apply --reject`). Then make each child compose-safe, checked by `docs/plans/tools/check-compose-safe.sh` (Copier 8.1.0, tasks skipped, as Scaf does). One branch and one PR per repo.
+**Architecture:** Port one upstream PR at a time, oldest first, with `docs/plans/tools/port-commit.sh` (path-rewriting `git diff SHA^ SHA` + `git apply --reject`). Then make each child compose-safe, checked by `docs/plans/tools/check-compose-safe.sh` (Copier 8.1.0, tasks skipped, as Scaf does). One branch and one PR per repo.
 
 **Tech Stack:** Copier 8.1.0 templates (Jinja), Django, Next.js, Kustomize/Argo CD, Talos/k3s, Terraform, GitHub Actions, Nix.
 

@@ -34,7 +34,7 @@ improvements.
 2. Each upstream PR is ported as one commit in each child it touches. The
    commit keeps the upstream title and adds
    `Ported from getscaf/sfu-fullstack-template#NNN`.
-3. Ports use `git format-patch` from the full stack, path-rewritten, then
+3. Ports use the exact commit diff (`git diff SHA^ SHA`) from the full stack, path-rewritten, then
    `git apply --reject`, oldest first. Rejected hunks are resolved by hand.
 4. One branch and one PR per child: `chore/port-fullstack-1.20.0`.
 5. Each child's render tests pass after every commit.

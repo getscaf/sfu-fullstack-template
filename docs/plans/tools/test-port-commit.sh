@@ -63,4 +63,12 @@ sha=$(git -C $d/full rev-parse HEAD)
 mkdir -p $d/c6/template; g $d/c6 init -q; printf 'same\n' > "$d/c6/template/old name.txt"; g $d/c6 add -A; g $d/c6 commit -qm base
 bash "$tool" $d/full $sha nextjs $d/c6 template/frontend >/dev/null 2>&1; rc=$?
 if [ $rc -eq 0 ] && [ -f "$d/c6/template/new name.txt" ] && [ ! -e "$d/c6/template/old name.txt" ]; then echo "PASS R4-5 rename with spaces lands on mapped paths"; else echo "FAIL R4-5 rc=$rc files: $(ls "$d/c6/template" | tr '\n' ' ')"; fail=1; fi
+
+# Case R5-3: a commit message that quotes a diff header is not part of the patch.
+echo note > $d/full/template/frontend/note.txt; g $d/full add -A
+git -C $d/full -c user.email=t@t -c user.name=t commit -qm "add note" -m "diff --git a/x y b/z w"
+sha=$(git -C $d/full rev-parse HEAD)
+mkdir -p $d/c7/template; g $d/c7 init -q; echo base > $d/c7/template/keep.txt; g $d/c7 add -A; g $d/c7 commit -qm base
+bash "$tool" $d/full $sha nextjs $d/c7 template/frontend/note.txt >/dev/null 2>&1; rc=$?
+if [ $rc -eq 0 ] && [ "$(cat $d/c7/template/note.txt 2>/dev/null)" = note ]; then echo "PASS R5-3 commit message is not parsed as a header"; else echo "FAIL R5-3 rc=$rc"; fail=1; fi
 exit $fail
