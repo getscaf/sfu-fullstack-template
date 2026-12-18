@@ -38,6 +38,7 @@
     "@testing-library/dom": "*",
     "@testing-library/react": "*",
     "@types/lodash": "*",
+    "@types/node": "*",
     "@types/react": "*",
     "@types/react-dom": "*",
     "@vitejs/plugin-react": "*",
