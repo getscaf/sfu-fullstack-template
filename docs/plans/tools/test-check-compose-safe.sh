@@ -72,4 +72,13 @@ cp "$(dirname "$tool")/check-compose-safe.sh" "$(dirname "$tool")/render_no_task
 out=$(bash "$d/novendor/check-compose-safe.sh" "$d/b" 2>&1); rc=$?
 if [ $rc -ne 0 ] && ! grep -q '^OK compose-safe' <<<"$out"; then echo "PASS R11-1 missing scanner fails the check"
 else echo "FAIL R11-1 rc=$rc (want non-zero, no OK)"; sed 's/^/  /' <<<"$out"; fail=1; fi
+# Case R12-3: a task placeholder in an output path, with clean contents.
+mkdir -p "$d/p/template"
+printf '_subdirectory: template\n' > "$d/p/copier.yml"
+echo clean > "$d/p/template/runtime-__NODE_LTS_VERSION__.txt"
+git -C "$d/p" init -q; git -C "$d/p" add -A
+git -C "$d/p" -c user.email=t@t -c user.name=t commit -qm base
+out=$(bash "$tool" "$d/p" 2>&1); rc=$?
+if [ $rc -eq 1 ] && grep -q 'runtime-__NODE_LTS_VERSION__.txt' <<<"$out"; then echo "PASS R12-3 placeholder in a path fails"
+else echo "FAIL R12-3 rc=$rc (want 1)"; sed 's/^/  /' <<<"$out"; fail=1; fi
 exit $fail
