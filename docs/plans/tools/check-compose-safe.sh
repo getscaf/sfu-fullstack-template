@@ -46,7 +46,10 @@ hits=$(grep -rnoE '__[A-Z][A-Z0-9_]{2,}__' . --exclude-dir=.git --exclude-dir=no
 # Copier variables that did not render, in contents and in paths. A scanner,
 # not grep: it skips quoted strings, so "}" or "%}" in a literal cannot end the
 # expression early, and it follows expressions across lines.
-hits=$(python3 -I "$here/find_copier_exprs.py" . || true)
+# Exit 0 means the scan completed; anything else (missing scanner, unreadable
+# file) fails the check instead of passing an incomplete scan.
+hits=$(python3 -I "$here/find_copier_exprs.py" .) || {
+  echo "FAIL could not scan for unrendered copier variables (see error above)"; exit 2; }
 [ -z "$hits" ] || report "unrendered copier variables" <<<"$hits"
 
 # Caller's expectations for this render cell.

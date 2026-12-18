@@ -56,4 +56,20 @@ git -C "$d/q" -c user.email=t@t -c user.name=t commit -qm base
 out=$(bash "$tool" "$d/q" 2>&1); rc=$?
 if [ $rc -eq 1 ] && grep -q 'body.txt' <<<"$out" && grep -q '\.format(copier__project_slug) }}\.txt' <<<"$out"; then echo "PASS R10-3 delimiters inside strings fail in paths and contents"
 else echo "FAIL R10-3 rc=$rc (want 1, both hits)"; sed 's/^/  /' <<<"$out"; fail=1; fi
+# Case R11-2: braces of nested containers inside the expression.
+mkdir -p "$d/b/template"
+printf '_subdirectory: template\n' > "$d/b/copier.yml"
+printf '%s\n' '{{ dict({"outer":{}}, slug=copier__project_slug) }}' > "$d/b/template/body.txt"
+git -C "$d/b" init -q; git -C "$d/b" add -A
+git -C "$d/b" -c user.email=t@t -c user.name=t commit -qm base
+out=$(bash "$tool" "$d/b" 2>&1); rc=$?
+if [ $rc -eq 1 ] && grep -q 'body.txt' <<<"$out"; then echo "PASS R11-2 nested braces do not end the expression"
+else echo "FAIL R11-2 rc=$rc (want 1)"; sed 's/^/  /' <<<"$out"; fail=1; fi
+
+# Case R11-1: a scan that cannot run must fail the check, not pass it.
+mkdir -p "$d/novendor"
+cp "$(dirname "$tool")/check-compose-safe.sh" "$(dirname "$tool")/render_no_tasks.py" "$d/novendor/"
+out=$(bash "$d/novendor/check-compose-safe.sh" "$d/b" 2>&1); rc=$?
+if [ $rc -ne 0 ] && ! grep -q '^OK compose-safe' <<<"$out"; then echo "PASS R11-1 missing scanner fails the check"
+else echo "FAIL R11-1 rc=$rc (want non-zero, no OK)"; sed 's/^/  /' <<<"$out"; fail=1; fi
 exit $fail
