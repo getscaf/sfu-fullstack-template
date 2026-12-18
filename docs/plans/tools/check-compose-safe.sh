@@ -46,6 +46,8 @@ hits=$(grep -rnoE '__[A-Z][A-Z0-9_]{2,}__' . --exclude-dir=.git --exclude-dir=no
 # Copier variables that did not render.
 hits=$(grep -rnE '\{\{-? *copier__|\{%-? *(if|for) [^%]*copier__' . --exclude-dir=.git || true)
 [ -z "$hits" ] || report "unrendered copier variables" <<<"$hits"
+hits=$(find . -path ./.git -prune -o -print | grep -E '\{\{-? *copier__|\{%-? *(if|for) [^%]*copier__' || true)
+[ -z "$hits" ] || report "unrendered copier variables in paths" <<<"$hits"
 
 # Caller's expectations for this render cell.
 hits=""
