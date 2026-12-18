@@ -43,17 +43,11 @@ hits=$(grep -rnoE '__[A-Z][A-Z0-9_]{2,}__' . --exclude-dir=.git --exclude-dir=no
   | grep -vE '__(init|main|name|file|doc|all|version|future|APOLLO_STATE)__' || true)
 [ -z "$hits" ] || report "task placeholders left in output" <<<"$hits"
 
-# Copier variables that did not render.
-# Any Copier name anywhere inside {{ }} or {% %}, wrapped or filtered.
-copier_expr='\{\{[^}]*copier__|\{%[^%]*copier__'
-hits=$(grep -rnE "$copier_expr" . --exclude-dir=.git || true)
-# -z reads each file as one record, so expressions split across lines match too.
-for f in $(grep -rlzE "$copier_expr" . --exclude-dir=.git || true); do
-  grep -q "^$f:" <<<"$hits" || hits+="${hits:+$'\n'}$f: expression spans lines"
-done
+# Copier variables that did not render, in contents and in paths. A scanner,
+# not grep: it skips quoted strings, so "}" or "%}" in a literal cannot end the
+# expression early, and it follows expressions across lines.
+hits=$(python3 -I "$here/find_copier_exprs.py" . || true)
 [ -z "$hits" ] || report "unrendered copier variables" <<<"$hits"
-hits=$(find . -path ./.git -prune -o -print0 | grep -zE "$copier_expr" | tr '\0' '\n' || true)
-[ -z "$hits" ] || report "unrendered copier variables in paths" <<<"$hits"
 
 # Caller's expectations for this render cell.
 hits=""

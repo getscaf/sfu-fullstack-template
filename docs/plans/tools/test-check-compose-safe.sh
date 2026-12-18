@@ -46,4 +46,14 @@ git -C "$d/m" -c user.email=t@t -c user.name=t commit -qm base
 out=$(bash "$tool" "$d/m" 2>&1); rc=$?
 if [ $rc -eq 1 ] && grep -q 'body.txt' <<<"$out"; then echo "PASS R9-5 multiline expression fails"
 else echo "FAIL R9-5 rc=$rc (want 1)"; sed 's/^/  /' <<<"$out"; fail=1; fi
+# Case R10-3: delimiter characters inside a string literal of the expression.
+mkdir -p "$d/q/template"
+printf '_subdirectory: template\n' > "$d/q/copier.yml"
+printf '%s\n' '{{ "{}".format(copier__project_slug) }}' > "$d/q/template/body.txt"
+echo clean > "$d/q/template/{% raw %}{{ \"%}\".format(copier__project_slug) }}{% endraw %}.txt"
+git -C "$d/q" init -q; git -C "$d/q" add -A
+git -C "$d/q" -c user.email=t@t -c user.name=t commit -qm base
+out=$(bash "$tool" "$d/q" 2>&1); rc=$?
+if [ $rc -eq 1 ] && grep -q 'body.txt' <<<"$out" && grep -q '\.format(copier__project_slug) }}\.txt' <<<"$out"; then echo "PASS R10-3 delimiters inside strings fail in paths and contents"
+else echo "FAIL R10-3 rc=$rc (want 1, both hits)"; sed 's/^/  /' <<<"$out"; fail=1; fi
 exit $fail
