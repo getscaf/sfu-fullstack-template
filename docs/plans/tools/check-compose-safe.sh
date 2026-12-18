@@ -47,8 +47,12 @@ hits=$(grep -rnoE '__[A-Z][A-Z0-9_]{2,}__' . --exclude-dir=.git --exclude-dir=no
 # Any Copier name anywhere inside {{ }} or {% %}, wrapped or filtered.
 copier_expr='\{\{[^}]*copier__|\{%[^%]*copier__'
 hits=$(grep -rnE "$copier_expr" . --exclude-dir=.git || true)
+# -z reads each file as one record, so expressions split across lines match too.
+for f in $(grep -rlzE "$copier_expr" . --exclude-dir=.git || true); do
+  grep -q "^$f:" <<<"$hits" || hits+="${hits:+$'\n'}$f: expression spans lines"
+done
 [ -z "$hits" ] || report "unrendered copier variables" <<<"$hits"
-hits=$(find . -path ./.git -prune -o -print | grep -E "$copier_expr" || true)
+hits=$(find . -path ./.git -prune -o -print0 | grep -zE "$copier_expr" | tr '\0' '\n' || true)
 [ -z "$hits" ] || report "unrendered copier variables in paths" <<<"$hits"
 
 # Caller's expectations for this render cell.

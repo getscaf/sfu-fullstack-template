@@ -37,4 +37,13 @@ git -C "$d/w" -c user.email=t@t -c user.name=t commit -qm base
 out=$(bash "$tool" "$d/w" 2>&1); rc=$?
 if [ $rc -eq 1 ] && grep -q 'body.txt' <<<"$out" && grep -q '(copier__project_slug)' <<<"$out"; then echo "PASS R8-5 wrapped expressions fail in paths and contents"
 else echo "FAIL R8-5 rc=$rc (want 1, both hits)"; sed 's/^/  /' <<<"$out"; fail=1; fi
+# Case R9-5: a Copier expression split across lines.
+mkdir -p "$d/m/template"
+printf '_subdirectory: template\n' > "$d/m/copier.yml"
+printf '{{\n  (copier__project_slug) | upper\n}}\n' > "$d/m/template/body.txt"
+git -C "$d/m" init -q; git -C "$d/m" add -A
+git -C "$d/m" -c user.email=t@t -c user.name=t commit -qm base
+out=$(bash "$tool" "$d/m" 2>&1); rc=$?
+if [ $rc -eq 1 ] && grep -q 'body.txt' <<<"$out"; then echo "PASS R9-5 multiline expression fails"
+else echo "FAIL R9-5 rc=$rc (want 1)"; sed 's/^/  /' <<<"$out"; fail=1; fi
 exit $fail
