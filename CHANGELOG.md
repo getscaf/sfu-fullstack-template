@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.20.1](https://github.com/getscaf/sfu-fullstack-template/compare/v1.20.0...v1.20.1) (2026-12-18)
+
+### Bug Fixes
+
+* **frontend:** declare @types/node as a devDependency ([#243](https://github.com/getscaf/sfu-fullstack-template/issues/243)) ([d04983d](https://github.com/getscaf/sfu-fullstack-template/commit/d04983d7ea074353473d74c00720ec10bf185444))
+
 ## [1.20.0](https://github.com/getscaf/sfu-fullstack-template/compare/v1.19.2...v1.20.0) (2026-12-14)
 
 ### Features
