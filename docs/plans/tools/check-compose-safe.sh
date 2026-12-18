@@ -44,9 +44,11 @@ hits=$(grep -rnoE '__[A-Z][A-Z0-9_]{2,}__' . --exclude-dir=.git --exclude-dir=no
 [ -z "$hits" ] || report "task placeholders left in output" <<<"$hits"
 
 # Copier variables that did not render.
-hits=$(grep -rnE '\{\{-? *copier__|\{%-? *(if|for) [^%]*copier__' . --exclude-dir=.git || true)
+# Any Copier name anywhere inside {{ }} or {% %}, wrapped or filtered.
+copier_expr='\{\{[^}]*copier__|\{%[^%]*copier__'
+hits=$(grep -rnE "$copier_expr" . --exclude-dir=.git || true)
 [ -z "$hits" ] || report "unrendered copier variables" <<<"$hits"
-hits=$(find . -path ./.git -prune -o -print | grep -E '\{\{-? *copier__|\{%-? *(if|for) [^%]*copier__' || true)
+hits=$(find . -path ./.git -prune -o -print | grep -E "$copier_expr" || true)
 [ -z "$hits" ] || report "unrendered copier variables in paths" <<<"$hits"
 
 # Caller's expectations for this render cell.

@@ -26,4 +26,15 @@ git -C "$d/n" -c user.email=t@t -c user.name=t commit -qm base
 out=$(bash "$tool" "$d/n" 2>&1); rc=$?
 if [ $rc -eq 1 ] && grep -q 'copier__project_slug' <<<"$out"; then echo "PASS R7-4 Copier expression in a path fails"
 else echo "FAIL R7-4 rc=$rc (want 1)"; sed 's/^/  /' <<<"$out"; fail=1; fi
+# Case R8-5: a wrapped or filtered Copier expression, in a path and in contents.
+mkdir -p "$d/w/template"
+printf '_subdirectory: template\n' > "$d/w/copier.yml"
+# No .jinja suffix: Copier copies the body as is, but renders the file name.
+echo '{{ (copier__project_slug) | upper }}' > "$d/w/template/body.txt"
+echo clean > "$d/w/template/{% raw %}{{ (copier__project_slug) }}{% endraw %}.txt"
+git -C "$d/w" init -q; git -C "$d/w" add -A
+git -C "$d/w" -c user.email=t@t -c user.name=t commit -qm base
+out=$(bash "$tool" "$d/w" 2>&1); rc=$?
+if [ $rc -eq 1 ] && grep -q 'body.txt' <<<"$out" && grep -q '(copier__project_slug)' <<<"$out"; then echo "PASS R8-5 wrapped expressions fail in paths and contents"
+else echo "FAIL R8-5 rc=$rc (want 1, both hits)"; sed 's/^/  /' <<<"$out"; fail=1; fi
 exit $fail
