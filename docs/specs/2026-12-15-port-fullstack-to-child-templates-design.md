@@ -111,10 +111,10 @@ parent maps them.
   stays in the parent.
 - k3s: `copier__operating_system` (`k3s` | `talos`, default `talos` in the
   child) and `bootstrap-cluster/k3s.yaml`, sharing the Terraform.
-  The import verifies node SSH host keys: Terraform creates each node's
-  host key and installs it at boot, and the bootstrap connects with
-  `StrictHostKeyChecking=yes` against a `known_hosts` built from Terraform
-  output. The full stack skips this check today (since #121); the child
+  The import verifies node SSH host keys: each node keeps the host keys it
+  generates at first boot; the bootstrap reads the public keys from the EC2
+  console output through the AWS API, commits them, and connects with
+  `StrictHostKeyChecking=yes`. Private host keys never leave the node. The full stack skips this check today (since #121); the child
   fixes it, and the parent inherits the fix through Compose.
 
 ## DevX template (new)
