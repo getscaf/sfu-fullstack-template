@@ -24,7 +24,7 @@
       {
         devShells.default = pkgs.mkShell {
           PLAYWRIGHT_BROWSERS_PATH = "${playwrightBrowsers}";
-          PLAYWRIGHT_NODEJS_PATH = "${browserPkgs.nodejs_24}/bin/node";
+          PLAYWRIGHT_NODEJS_PATH = "${browserPkgs.nodejs_26}/bin/node";
           # The Nix Chromium derivation already supplies the required libraries.
           PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "1";
           SCAF_E2E_NIX_PLAYWRIGHT_VERSION = playwrightDriver.version;
