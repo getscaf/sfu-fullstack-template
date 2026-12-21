@@ -71,4 +71,11 @@ sha=$(git -C $d/full rev-parse HEAD)
 mkdir -p $d/c7/template; g $d/c7 init -q; echo base > $d/c7/template/keep.txt; g $d/c7 add -A; g $d/c7 commit -qm base
 bash "$tool" $d/full $sha nextjs $d/c7 template/frontend/note.txt >/dev/null 2>&1; rc=$?
 if [ $rc -eq 0 ] && [ "$(cat $d/c7/template/note.txt 2>/dev/null)" = note ]; then echo "PASS R5-3 commit message is not parsed as a header"; else echo "FAIL R5-3 rc=$rc"; fail=1; fi
+# Case R13-6: a text hunk with non-UTF-8 bytes ports byte for byte.
+printf 'caf\xe9\r\n' > $d/full/template/frontend/latin1.txt; g $d/full add -A; g $d/full commit -qm latin1
+sha=$(git -C $d/full rev-parse HEAD)
+mkdir -p $d/c8/template; g $d/c8 init -q; echo base > $d/c8/template/keep.txt; g $d/c8 add -A; g $d/c8 commit -qm base
+bash "$tool" $d/full $sha nextjs $d/c8 template/frontend >/dev/null 2>&1; rc=$?
+if [ $rc -eq 0 ] && cmp -s $d/full/template/frontend/latin1.txt $d/c8/template/latin1.txt; then echo "PASS R13-6 non-UTF-8 text ports byte for byte"
+else echo "FAIL R13-6 rc=$rc"; fail=1; fi
 exit $fail

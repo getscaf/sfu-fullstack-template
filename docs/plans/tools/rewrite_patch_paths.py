@@ -9,8 +9,16 @@ them goes through the same decode, remap and encode steps, using git's path
 quoting (C-style escapes, octal bytes). Exits 3 on a header it cannot parse,
 so a caller never applies a patch to the wrong file.
 """
+import io
 import re
 import sys
+
+# Keep every byte of the patch: hunks may hold non-UTF-8 text (surrogateescape
+# round-trips it) and CRLF line endings (newline="" turns off translation).
+sys.stdin = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8",
+                             errors="surrogateescape", newline="")
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8",
+                              errors="surrogateescape", newline="")
 
 maps = [arg.split("=", 1) for arg in sys.argv[1:]]
 ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
