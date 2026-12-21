@@ -58,7 +58,7 @@ The Django, Next.js and Argo CD pruning comes from `template-starter` (`prune_fi
 |---|---|---|---|---|---|
 | #148 runner disk space (`f277011`) | S (full stack CI) | S | S | S | S |
 | #150 black 26 / isort 7 (`caef22f`) | P the reformatted Python only; Django has no black/isort hooks, so skip the hook bump (hook bump → D) | S | S | S | S |
-| #154 kind context name (`fb0c65d`) | S (no kind) | S | S | S | S |
+| #154 kind context name (`fb0c65d`) | S (no kind; the fix → D, Task 7 extracts it with `setup`) | S | S | S | S |
 | #155 timezone test data (`38323ad`) | S (full stack test data) | S | S | S | S |
 | #160 TerraformPlanRole (`a886bb7`) | – | – | – | P assume-role policy only, attached to the role in `terraform/github/oidc.tf`; ECR push policy → X | – |
 | #161 scaf release bot (`4723219`) | ✓ | ✓ | ✓ | P (repo root `.github/workflows/semantic-release.yaml`) | ✓ |
