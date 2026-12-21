@@ -134,7 +134,7 @@ Kubernetes tools:
   (today's `make setup`), shipped as its own include file (for example
   `mk/devx.mk`), not as the root `Makefile`.
 
-The parent uses `prefer: devx` for paths that Django or Next.js also emit.
+The parent uses `prefer: devx` for paths that Django or Next.js also emit. The exception is `flake.nix`: the parent writes its own, DevX's generic flake plus the E2E browser setup it owns, and excludes every child's copy, because `prefer` can only select a child.
 
 ## Parent-owned (stays in sfu-fullstack-template)
 
