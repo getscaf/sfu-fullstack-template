@@ -90,4 +90,13 @@ git -C "$d/a" -c user.email=t@t -c user.name=t commit -qm base
 out=$(bash "$tool" "$d/a" 2>&1); rc=$?
 if [ $rc -eq 1 ] && grep -q '__NODE_LTS_VERSION__' <<<"$out"; then echo "PASS R13-4 allowed token does not hide a placeholder"
 else echo "FAIL R13-4 rc=$rc (want 1)"; sed 's/^/  /' <<<"$out"; fail=1; fi
+# Case R15-4: a placeholder in a text file that is not valid UTF-8.
+mkdir -p "$d/l/template"
+printf '_subdirectory: template\n' > "$d/l/copier.yml"
+printf 'caf\xe9 __NODE_LTS_VERSION__\n' > "$d/l/template/latin1.txt"
+git -C "$d/l" init -q; git -C "$d/l" add -A
+git -C "$d/l" -c user.email=t@t -c user.name=t commit -qm base
+out=$(bash "$tool" "$d/l" 2>&1); rc=$?
+if [ $rc -eq 1 ] && grep -q 'latin1.txt.*__NODE_LTS_VERSION__' <<<"$out"; then echo "PASS R15-4 non-UTF-8 text is scanned"
+else echo "FAIL R15-4 rc=$rc (want 1)"; sed 's/^/  /' <<<"$out"; fail=1; fi
 exit $fail

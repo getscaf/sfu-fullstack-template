@@ -10,7 +10,7 @@ token at a time, so an allowed token next to a real one cannot hide it;
 `node_modules` is skipped in this mode.
 
 Prints one line per hit. Exit status: 0 when the scan completed (hits or not),
-2 when it could not read part of the tree. Binary files are skipped on purpose.
+2 when it could not read part of the tree. Binary files (any NUL byte) are skipped on purpose.
 """
 import os
 import re
@@ -78,11 +78,13 @@ def main(root, find=hits_in, skip=(".git",)):
             path = os.path.join(dirpath, name)
             if os.path.islink(path):
                 continue
-            try:
-                with open(path, encoding="utf-8") as fh:
-                    text = fh.read()
-            except UnicodeDecodeError:
+            with open(path, "rb") as fh:
+                data = fh.read()
+            if b"\0" in data:
                 continue  # binary content
+            # Text that is not valid UTF-8 (Latin-1, for example) is still
+            # scanned; the tokens and delimiters are ASCII.
+            text = data.decode("utf-8", errors="surrogateescape")
             rel = os.path.relpath(path, root)
             for off, expr in find(text):
                 line = text.count("\n", 0, off) + 1

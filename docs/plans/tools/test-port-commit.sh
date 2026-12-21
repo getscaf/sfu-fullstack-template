@@ -86,4 +86,13 @@ mkdir -p $d/c9/template; g $d/c9 init -q; echo base > $d/c9/template/keep.txt; g
 bash "$tool" $d/full $sha nextjs $d/c9 template/frontend >/dev/null 2>&1; rc=$?
 if [ $rc -eq 0 ] && cmp -s $d/full/template/frontend/cr.txt $d/c9/template/cr.txt; then echo "PASS R14-1 bare CR in a hunk ports byte for byte"
 else echo "FAIL R14-1 rc=$rc"; fail=1; fi
+# Case R15-3: a child's apply.whitespace=fix must not change ported bytes.
+printf 'x = 1  \n' > $d/full/template/frontend/ws.txt
+g $d/full add -A; g $d/full commit -qm ws
+sha=$(git -C $d/full rev-parse HEAD)
+mkdir -p $d/c10/template; g $d/c10 init -q; g $d/c10 config apply.whitespace fix
+echo base > $d/c10/template/keep.txt; g $d/c10 add -A; g $d/c10 commit -qm base
+bash "$tool" $d/full $sha nextjs $d/c10 template/frontend >/dev/null 2>&1; rc=$?
+if [ $rc -eq 0 ] && cmp -s $d/full/template/frontend/ws.txt $d/c10/template/ws.txt; then echo "PASS R15-3 apply.whitespace=fix does not change bytes"
+else echo "FAIL R15-3 rc=$rc"; fail=1; fi
 exit $fail

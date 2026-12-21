@@ -42,8 +42,10 @@ if [ ! -s "$patch" ] || ! grep -q '^diff --git' "$patch"; then
 fi
 
 cd "$child"
-if git apply --check "$patch" 2>/dev/null; then
-  git apply "$patch"
+# --whitespace=nowarn everywhere: a child's apply.whitespace=fix would
+# otherwise rewrite hunk bytes and still report a clean apply.
+if git apply --check --whitespace=nowarn "$patch" 2>/dev/null; then
+  git apply --whitespace=nowarn "$patch"
   echo "applied cleanly"
 else
   # Keep git's diagnostics: some failures (for example "already exists in
