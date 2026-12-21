@@ -81,4 +81,13 @@ git -C "$d/p" -c user.email=t@t -c user.name=t commit -qm base
 out=$(bash "$tool" "$d/p" 2>&1); rc=$?
 if [ $rc -eq 1 ] && grep -q 'runtime-__NODE_LTS_VERSION__.txt' <<<"$out"; then echo "PASS R12-3 placeholder in a path fails"
 else echo "FAIL R12-3 rc=$rc (want 1)"; sed 's/^/  /' <<<"$out"; fail=1; fi
+# Case R13-4: an allowed token next to a real placeholder in a path.
+mkdir -p "$d/a/template"
+printf '_subdirectory: template\n' > "$d/a/copier.yml"
+echo clean > "$d/a/template/__APOLLO_STATE__-__NODE_LTS_VERSION__.txt"
+git -C "$d/a" init -q; git -C "$d/a" add -A
+git -C "$d/a" -c user.email=t@t -c user.name=t commit -qm base
+out=$(bash "$tool" "$d/a" 2>&1); rc=$?
+if [ $rc -eq 1 ] && grep -q '__NODE_LTS_VERSION__' <<<"$out"; then echo "PASS R13-4 allowed token does not hide a placeholder"
+else echo "FAIL R13-4 rc=$rc (want 1)"; sed 's/^/  /' <<<"$out"; fail=1; fi
 exit $fail

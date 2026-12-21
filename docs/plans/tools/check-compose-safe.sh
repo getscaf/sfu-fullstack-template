@@ -38,12 +38,10 @@ cd "$out/p"
 status=0
 report() { echo "FAIL $1:"; sed -n '1,20s/^/  /p'; status=1; }
 
-# Placeholders a task was meant to fill in, in contents and in paths.
-placeholder='__[A-Z][A-Z0-9_]{2,}__'
-allowed='__(init|main|name|file|doc|all|version|future|APOLLO_STATE)__'
-hits=$( { grep -rnoE "$placeholder" . --exclude-dir=.git --exclude-dir=node_modules || true
-  find . \( -path ./.git -o -name node_modules \) -prune -o -print \
-    | grep -E "$placeholder" | sed 's/$/: in path/' || true; } | grep -vE "$allowed" || true)
+# Placeholders a task was meant to fill in, in contents and in paths. Checked
+# token by token, so an allowed token cannot hide a real one.
+hits=$(python3 -I "$here/find_copier_exprs.py" --placeholders .) || {
+  echo "FAIL could not scan for task placeholders (see error above)"; exit 2; }
 [ -z "$hits" ] || report "task placeholders left in output" <<<"$hits"
 
 # Copier variables that did not render, in contents and in paths. A scanner,
