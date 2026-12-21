@@ -14,11 +14,12 @@ import re
 import sys
 
 # Keep every byte of the patch: hunks may hold non-UTF-8 text (surrogateescape
-# round-trips it) and CRLF line endings (newline="" turns off translation).
+# round-trips it), CRLF endings and bare CRs. newline="\n" splits lines only on
+# LF, as git frames them, and turns off newline translation both ways.
 sys.stdin = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8",
-                             errors="surrogateescape", newline="")
+                             errors="surrogateescape", newline="\n")
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8",
-                              errors="surrogateescape", newline="")
+                              errors="surrogateescape", newline="\n")
 
 maps = [arg.split("=", 1) for arg in sys.argv[1:]]
 ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}

@@ -78,4 +78,12 @@ mkdir -p $d/c8/template; g $d/c8 init -q; echo base > $d/c8/template/keep.txt; g
 bash "$tool" $d/full $sha nextjs $d/c8 template/frontend >/dev/null 2>&1; rc=$?
 if [ $rc -eq 0 ] && cmp -s $d/full/template/frontend/latin1.txt $d/c8/template/latin1.txt; then echo "PASS R13-6 non-UTF-8 text ports byte for byte"
 else echo "FAIL R13-6 rc=$rc"; fail=1; fi
+# Case R14-1: a bare CR inside a hunk line must not start a new patch line.
+printf 'first\rdiff --git a/template/frontend/in-body b/template/frontend/in-body\nend\n' > $d/full/template/frontend/cr.txt
+g $d/full add -A; g $d/full commit -qm cr
+sha=$(git -C $d/full rev-parse HEAD)
+mkdir -p $d/c9/template; g $d/c9 init -q; echo base > $d/c9/template/keep.txt; g $d/c9 add -A; g $d/c9 commit -qm base
+bash "$tool" $d/full $sha nextjs $d/c9 template/frontend >/dev/null 2>&1; rc=$?
+if [ $rc -eq 0 ] && cmp -s $d/full/template/frontend/cr.txt $d/c9/template/cr.txt; then echo "PASS R14-1 bare CR in a hunk ports byte for byte"
+else echo "FAIL R14-1 rc=$rc"; fail=1; fi
 exit $fail
